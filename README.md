@@ -553,7 +553,7 @@ implements the whole [protocol](#protocol).
 | Type | Basic or Advanced, a [build option](#build-options) |
 | High speed | `HS250000` (250000 baud is exact at 16 MHz), a build option |
 | Chips | detected at the start: `AY8910`, `AY8930`, `YM2149`, `VARIANT`, `UNKNOWN`, `NONE` |
-| TurboSound | detected at the start: a TurboSound adapter gives two names in the chips line |
+| TurboSound | detected at the start: a TurboSound adapter gives two names in the chips line. A build option, a firmware without it drives one chip only |
 | Clock | Basic: the nearest divider of 16 MHz (1773400 Hz gives 16 MHz / 9 = 1777777 Hz). Advanced: any clock from 1 to 2 MHz |
 | Output | the wiring is a build option: stereo ABC, stereo ACB or mono. Basic replies the wiring. Advanced plays any layout on a stereo output |
 | Frames | Basic writes each register at once. Advanced writes the frame on the next `FF`, only the changed registers |
@@ -589,6 +589,7 @@ define (`-D`), then the value in the file is not used.
 | Option | Default | Values |
 |---|---|---|
 | `CFG_ADVANCED` | `1` | `1` Advanced, `0` Basic |
+| `CFG_TURBOSOUND` | `1` | `1` one or two chips, the board is detected at the start. `0` one chip only: the chips line has one name, the writes to chip 1 are skipped |
 | `CFG_OUTPUT` | `OUT_ABC` | the wiring of the chip outputs: `OUT_ABC`, `OUT_ACB` or `OUT_MONO` |
 | `CFG_DEF_CLOCK` | `1773400` | the chip clock in Hz at the start, when no config is saved |
 | `CFG_HIGH_SPEED` | `250000` | the high speed in baud, `0` for none. The build fails when the UART can not make the speed with an error below 2 % |
@@ -598,11 +599,15 @@ The options that are off take no flash and no RAM:
 
 | Build | Flash, bytes | RAM, bytes |
 |---|---|---|
-| Advanced, all options on | 8910 | 470 |
-| Advanced, `OUT_MONO` | 8258 | 470 |
-| Advanced, no high speed, no PSG player | 7746 | 445 |
-| Basic, all options on | 5582 | 340 |
-| Basic, no high speed, no PSG player | 4266 | 315 |
+| Advanced, all options on | 8894 | 470 |
+| Advanced, `OUT_MONO` | 8242 | 470 |
+| Advanced, no high speed, no PSG player | 7730 | 445 |
+| Advanced, one chip | 8250 | 400 |
+| Advanced, one chip, no high speed, no PSG player | 6804 | 375 |
+| Basic, all options on | 5562 | 340 |
+| Basic, no high speed, no PSG player | 4246 | 315 |
+| Basic, one chip | 5182 | 335 |
+| Basic, one chip, no high speed, no PSG player | 3790 | 310 |
 
 ### Build and flash
 

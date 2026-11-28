@@ -9,6 +9,12 @@
 #define CFG_ADVANCED 1
 #endif
 
+// 1: one or two chips, the TurboSound board is detected at the start.
+// 0: one chip only, the model works without the TurboSound layer.
+#ifndef CFG_TURBOSOUND
+#define CFG_TURBOSOUND 1
+#endif
+
 // The wiring of the chip outputs to the audio jack, from the left to the
 // right. The values are those of UART::Output.
 #define OUT_ABC  0 // A left, B to both sides, C right (AYM Streamer)

@@ -13,13 +13,18 @@ static_assert(CFG_OUTPUT == OUT_ABC || CFG_OUTPUT == OUT_ACB || CFG_OUTPUT == OU
 
 namespace UART
 {
-	// The host stream and the PSG player to the TurboSound chips of Basic
-	// or of Advanced model.
+	// The host stream and the PSG player to the chips of Basic or of
+	// Advanced model: the TurboSound chips, or one chip of the model
+	// without the TurboSound layer (CFG_TURBOSOUND).
 	template<class PSGModel>
 	class Protocol
 	{
 	public:
+#if CFG_TURBOSOUND
 		using psg_t = PSG::TurboSound<PSGModel>;
+#else
+		using psg_t = PSGModel;
+#endif
 		using TextHandler = void (*)(const char* text);
 
 		// the handler gets the text commands that are not the config
@@ -33,8 +38,11 @@ namespace UART
 		void Process(psg_t& psg)
 		{
 #if CFG_PSG_PLAYER
-			if (m_play) play(psg);
-			else
+			if (m_play)
+			{
+				play(psg);
+				return;
+			}
 #endif
 			stream(psg);
 		}
@@ -56,6 +64,32 @@ namespace UART
 			return psg_config_t{ get_output(psg), psg.GetClock() };
 		}
 
+		// the chips of the board: 2 on a TurboSound board, else 1
+		static uint8_t GetChips(psg_t& psg)
+		{
+#if CFG_TURBOSOUND
+			return (psg.GetBoard() == PSG::Board::TurboSound ? 2 : 1);
+#else
+			(void)psg;
+			return 1;
+#endif
+		}
+
+		// the type of a chip, the selected chip is kept
+		static PSG::ChipId GetChipId(psg_t& psg, uint8_t chip)
+		{
+#if CFG_TURBOSOUND
+			const uint8_t selected = psg.GetSelected();
+			psg.Select(chip);
+			const PSG::ChipId chipid = psg.GetChipId();
+			psg.Select(selected);
+			return chipid;
+#else
+			(void)chip;
+			return psg.GetChipId();
+#endif
+		}
+
 		// The info of the streamer, sent when the port opens (the MCU
 		// starts) and as the reply to the config command, 4 lines: the
 		// type, the high speed 'HS250000' (when CFG_HIGH_SPEED is on), the
@@ -71,15 +105,12 @@ namespace UART
 #endif
 
 			// TurboSound 'AY8910+VARIANT', a single chip 'AY8930'
-			const uint8_t chips = (psg.GetBoard() == PSG::Board::TurboSound ? 2 : 1);
-			uint8_t selected = psg.GetSelected();
+			const uint8_t chips = GetChips(psg);
 			for (uint8_t chip = 0; chip < chips; ++chip)
 			{
 				if (chip) WriteText(PSTR("+"));
-				psg.Select(chip);
-				WriteChipName(psg.GetChipId());
+				WriteChipName(GetChipId(psg, chip));
 			}
-			psg.Select(selected);
 			WriteLineEnd();
 
 			WriteConfig(GetConfig(psg));
@@ -102,15 +133,15 @@ namespace UART
 					// a new frame starts at the time of the host frame
 					// timer: write the previous frame to the chips
 					commit(psg);
-					psg.Select(0);
+					select(psg, 0);
 					break;
 
 				case Event::Chip1:
-					psg.Select(1);
+					select(psg, 1);
 					break;
 
 				case Event::Register:
-					psg.SetRegister(m_parser.GetAddr(), m_parser.GetData());
+					set_register(psg, m_parser.GetAddr(), m_parser.GetData());
 					break;
 
 				case Event::Config:
@@ -161,8 +192,8 @@ namespace UART
 				switch (event)
 				{
 				case Event::Register:
-					psg.Select(m_parser.GetChip());
-					psg.SetRegister(m_parser.GetAddr(), m_parser.GetData());
+					select(psg, m_parser.GetChip());
+					set_register(psg, m_parser.GetAddr(), m_parser.GetData());
 					break;
 
 				case Event::PlayFrame:
@@ -246,6 +277,26 @@ namespace UART
 		}
 #endif
 
+		// the chip for the next registers; with one chip (no TurboSound)
+		// the registers of chip 1 are skipped, as on a single chip board
+		void select(psg_t& psg, uint8_t chip)
+		{
+#if CFG_TURBOSOUND
+			psg.Select(chip);
+#else
+			(void)psg;
+			m_chip1 = chip;
+#endif
+		}
+
+		void set_register(psg_t& psg, uint8_t addr, uint8_t data)
+		{
+#if !CFG_TURBOSOUND
+			if (m_chip1) return;
+#endif
+			psg.SetRegister(addr, data);
+		}
+
 		// the model differences, specialized below
 		static bool is_advanced();
 		static void set_output(psg_t& psg, Output output);
@@ -255,6 +306,9 @@ namespace UART
 	private:
 		Parser m_parser;
 		TextHandler m_handler{ nullptr };
+#if !CFG_TURBOSOUND
+		bool m_chip1{ false }; // chip 1 is selected
+#endif
 
 #if CFG_PSG_PLAYER
 		// the player
@@ -281,24 +335,20 @@ namespace UART
 	// PSG::Stereo values XOR 1 swaps the last two letters, and the same
 	// XOR maps back. A mono output plays the channels as they come.
 	template<> inline bool Protocol<PSG::Advanced>::is_advanced() { return true; }
+	template<> inline void Protocol<PSG::Advanced>::commit(psg_t& psg) { psg.Update(); }
+#if CFG_OUTPUT != OUT_MONO
 	template<> inline void Protocol<PSG::Advanced>::set_output(psg_t& psg, Output output)
 	{
-#if CFG_OUTPUT != OUT_MONO
 		// a stereo output plays mono as ABC
 		if (output == Output::MONO) output = Output::ABC;
 		psg.SetStereo(PSG::Stereo(uint8_t(output) ^ CFG_OUTPUT));
-#else
-		(void)psg; (void)output;
-#endif
 	}
 	template<> inline Output Protocol<PSG::Advanced>::get_output(psg_t& psg)
 	{
-#if CFG_OUTPUT != OUT_MONO
 		return Output(uint8_t(psg.GetStereo()) ^ CFG_OUTPUT);
-#else
-		(void)psg;
-		return Output::MONO;
-#endif
 	}
-	template<> inline void Protocol<PSG::Advanced>::commit(psg_t& psg) { psg.Update(); }
+#else
+	template<> inline void Protocol<PSG::Advanced>::set_output(psg_t&, Output) {}
+	template<> inline Output Protocol<PSG::Advanced>::get_output(psg_t&) { return Output::MONO; }
+#endif
 }

@@ -1,18 +1,18 @@
 #include <avr/eeprom.h>
 #include <avr/pgmspace.h>
 #include "firmware.h"
-#include "src/psg/model/psg_turbosound.h"
 #include "src/uart/protocol/uart_protocol.h"
 
 // the PSG model of the streamer, CFG_ADVANCED in firmware.h
 #if CFG_ADVANCED
-using PSGModel = PSG::Advanced;
+using Protocol = UART::Protocol<PSG::Advanced>;
 #else
-using PSGModel = PSG::Basic;
+using Protocol = UART::Protocol<PSG::Basic>;
 #endif
 
-PSG::TurboSound<PSGModel> m_psg;
-UART::Protocol<PSGModel>  m_protocol;
+// the chips: TurboSound, or one chip of the model (CFG_TURBOSOUND)
+Protocol::psg_t m_psg;
+Protocol m_protocol;
 
 // The config saved by the 'save' command, applied at the start. It is
 // for hosts that do not send the config. A host config overrides it.
@@ -38,7 +38,7 @@ static void load_config()
 	{
 		config.psg = UART::psg_config_t{ UART::Output::ABC, PSG::Clock(CFG_DEF_CLOCK) };
 	}
-	m_protocol.SetConfig(m_psg, config.psg);
+	Protocol::SetConfig(m_psg, config.psg);
 }
 
 static void save_config()
@@ -46,7 +46,7 @@ static void save_config()
 	// the config the streamer uses: for Basic the real clock and the wiring
 	config_t config;
 	config.magic = CONFIG_MAGIC;
-	config.psg = m_protocol.GetConfig(m_psg);
+	config.psg = Protocol::GetConfig(m_psg);
 	config.check = config_check(config);
 
 	// the update writes only the changed bytes, 3.3 ms each
@@ -57,20 +57,17 @@ static void save_config()
 
 static void send_chips()
 {
-	// 'E6D5F1AE - AY8910' for each chip of the board (2 on a TurboSound
-	// board, 1 on a single chip board), the selected chip is kept
-	const uint8_t chips = (m_psg.GetBoard() == PSG::Board::TurboSound ? 2 : 1);
-	uint8_t selected = m_psg.GetSelected();
+	// 'E6D5F1AE - AY8910' for each chip of the board
+	// (2 on a TurboSound board, 1 on a single chip board)
+	const uint8_t chips = Protocol::GetChips(m_psg);
 	for (uint8_t chip = 0; chip < chips; ++chip)
 	{
-		m_psg.Select(chip);
-		PSG::ChipId id = m_psg.GetChipId();
-		UART::WriteHexU32(uint32_t(id));
+		const PSG::ChipId chipid = Protocol::GetChipId(m_psg, chip);
+		UART::WriteHexU32(uint32_t(chipid));
 		UART::WriteText(PSTR(" - "));
-		UART::WriteChipName(id);
+		UART::WriteChipName(chipid);
 		UART::WriteLineEnd();
 	}
-	m_psg.Select(selected);
 }
 
 // The text commands for a terminal, they are not a part of the protocol:
@@ -81,7 +78,7 @@ static void handle_text(const char* text)
 {
 	if (!strcmp_P(text, PSTR("info")))
 	{
-		m_protocol.SendInfo(m_psg);
+		Protocol::SendInfo(m_psg);
 	}
 	else if (!strcmp_P(text, PSTR("chip")))
 	{
@@ -101,7 +98,7 @@ void setup()
 
 	// the host resets the MCU when it opens the port,
 	// so the info comes at each open of the port
-	m_protocol.SendInfo(m_psg);
+	Protocol::SendInfo(m_psg);
 }
 
 void loop()

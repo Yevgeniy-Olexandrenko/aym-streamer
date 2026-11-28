@@ -110,7 +110,10 @@ Layered, each layer only uses the one below:
   go to the text handler that the streamer passes to `Start`. Timer1 runs free at F_CPU/1024 (no
   ISR): when no frame comes for 100 ms the chips are muted (`Mute`: Advanced keeps the state, the
   next frame restores it).
-  `UART::Protocol<PSGModel>` sends the events to `TurboSound<Basic>` or `TurboSound<Advanced>`;
+  `UART::Protocol<PSGModel>` sends the events to `TurboSound<Basic>` or `TurboSound<Advanced>`,
+  or with `CFG_TURBOSOUND 0` to one chip of the model itself (`psg_t`; `select` and
+  `set_register` skip the writes to chip 1). `GetChips` and `GetChipId(psg, chip)` give the
+  chips of the board for the info and the `chip` command of `firmware.ino`;
   the model differences are specializations of its private members (`is_advanced`, `commit`,
   `set_output`, `get_output`), the models have no stubs for the protocol. Basic replies the
   wiring (`CFG_OUTPUT`). Advanced on a stereo wiring maps the layout of the host to the chip
@@ -139,10 +142,10 @@ Layered, each layer only uses the one below:
   at each file and uses the config in use (output, clock). Real tracks need ~1 KB/s at most
   (median frame 5-9 bytes), far below the 5.7 KB/s of the line.
 - `firmware.h` has the build options (each can also come as `-D`): `CFG_ADVANCED` (1 Advanced,
-  0 Basic), `CFG_OUTPUT` (the wiring of the chip outputs: `OUT_ABC`, `OUT_ACB`, `OUT_MONO`, the
-  values of `UART::Output`), `CFG_HIGH_SPEED` (baud, 0 none), `CFG_PSG_PLAYER`, `CFG_DEF_CLOCK`
+  0 Basic), `CFG_TURBOSOUND` (0: one chip, no TurboSound layer), `CFG_OUTPUT` (the wiring of the
+  chip outputs: `OUT_ABC`, `OUT_ACB`, `OUT_MONO`, the values of `UART::Output`), `CFG_DEF_CLOCK`
   (the clock at the start without a saved config, applied in `firmware.ino` only, not in the
-  models). Files in `src/` include it as `"../../../firmware.h"`. Build each changed option, e.g.
+  models), `CFG_HIGH_SPEED` (baud, 0 none), `CFG_PSG_PLAYER`. Files in `src/` include it as `"../../../firmware.h"`. Build each changed option, e.g.
   with `-prefs "build.extra_flags=-DCFG_OUTPUT=6"`.
 - `firmware.ino` is the streamer: it picks the PSG model by `CFG_ADVANCED`, two firmwares to
   study the hardware and the host processing. Its text handler

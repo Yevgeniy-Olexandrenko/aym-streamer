@@ -42,25 +42,27 @@ them to the chip, and the analog output of the chip goes to a stereo jack.
   - [Features](#features)
   - [Saved config](#saved-config)
   - [Terminal commands](#terminal-commands)
-  - [Software](#software)
   - [Build and flash](#build-and-flash)
+- [Software](#software)
+  - [PSG-Tools](#psg-tools)
+  - [AYPlayer](#ayplayer)
+  - [Terminal (Tera Term)](#terminal-tera-term)
 
 ## Hardware
 
 ### Board
 
-| | |
+| Part | Description |
 |---|---|
 | MCU | ATmega328P at 16 MHz, with the Arduino bootloader |
 | USB | USB-C, CH340N USB serial, 0.5 A fuse |
 | PSG | one chip: a DIP-40 socket (AY-3-8910, YM2149F, AY8930) or a DIP-28 socket (AY-3-8912) |
-| Chip clock | 16 MHz divided by an integer (1-2 MHz) |
 | Audio | stereo ABC, 3.5 mm jack, NE5532 output buffer |
 | Indicators | RXD and TXD (serial data), PSG (the chip is out of reset) |
-| Expansion | EXP header: I2C, ADC6, ADC7, VCC, VBUS; ICSP header |
+| Expansion | EXP header (I2C, ADC6, ADC7, VCC, VBUS), ICSP header |
 
 Only one socket is used at a time: the two sockets are wired in parallel. A TurboSound adapter
-with two chips in the PSG socket makes a TurboSound streamer; the firmware detects it.
+with two chips in the PSG socket makes a TurboSound streamer. The firmware detects it.
 
 ### Circuit
 
@@ -82,7 +84,7 @@ The [schematic](hardware/v1.2/AYM-Streamer-v1.2_Schematic.pdf) has these blocks:
 
 ### Files and revisions
 
-| File | |
+| File | Content |
 |---|---|
 | [Schematic](hardware/v1.2/AYM-Streamer-v1.2_Schematic.pdf) | PDF |
 | [BOM](hardware/v1.2/AYM-Streamer-v1.2_BOM.tsv) | the list of parts |
@@ -139,7 +141,7 @@ The protocol is one byte stream in each direction:
   the streamer: the [info](#info), the [config command](#config-command) and the
   [high speed](#high-speed-optional) command.
 
-A streamer with two chips is a **TurboSound** streamer. Chip 0 is always present; chip 1 is
+A streamer with two chips is a **TurboSound** streamer. Chip 0 is always present. Chip 1 is
 present only on a TurboSound streamer.
 
 ### What to implement
@@ -192,7 +194,7 @@ A streamer is one of two types. It tells its type in the [info](#info).
 
 What the host does for each type:
 
-| | Basic | Advanced |
+| Item | Basic | Advanced |
 |---|---|---|
 | Clock | uses the real clock from the config reply, converts the periods itself | asks for the clock of the track, the streamer converts the periods |
 | Stereo | uses the stereo from the config reply (ABC), reorders the channels itself | asks for the stereo it wants, the streamer reorders the channels |
@@ -253,8 +255,8 @@ close_port();
 |---|---|
 | Port | serial (usually USB serial), **57600 baud, 8N1**, no flow control |
 | High speed | optional, a speed that the streamer offers (see [High speed](#high-speed-optional)) |
-| Text lines | ASCII. The streamer ends a line with `\r\n`; the host ends it with **one** `\n` or `\r` |
-| Reset | the RTS line resets the streamer; DTR is not used |
+| Text lines | ASCII. The streamer ends a line with `\r\n`, the host with **one** `\n` or `\r` |
+| Reset | the RTS line resets the streamer, DTR is not used |
 
 > [!IMPORTANT]
 > A streamer always starts at 57600 baud, also after it used the high speed.
@@ -312,7 +314,7 @@ ABC1773400
 | `YM2149` | Yamaha YM2149F |
 | `VARIANT` | a compatible clone: WF19054, JFC95101, KC89C72 and others |
 | `NONE` | no chip in the socket |
-| `Unknown` | a chip that the streamer does not know; use it as a compatible AY |
+| `Unknown` | a chip that the streamer does not know, used as a compatible AY |
 
 ### Defaults
 
@@ -386,11 +388,11 @@ FF 00 1C 01 01 08 0F FE 08 00
 **Rules**
 
 - `FF` starts a frame and selects chip 0. `FE` selects chip 1. A frame has chip 0 first.
-- `addr` is a register `00`-`0F`; `data` is any byte. Send only the registers that changed.
+- `addr` is a register `00`-`0F`, `data` is any byte. Send only the registers that changed.
 - `FF` and `FE` are markers only where an address is expected. A data byte can have any value.
 - An empty frame (`FF` alone) is valid.
 - A streamer without chip 1 ignores the writes to chip 1.
-- Registers 14 and 15 are the I/O ports of the chip. A Basic streamer writes them; an Advanced
+- Registers 14 and 15 are the I/O ports of the chip. A Basic streamer writes them. An Advanced
   streamer can ignore them.
 
 **A byte where an address is expected**
@@ -504,12 +506,12 @@ can wait a few frames before the first one, so that the sender fills the buffer.
 
 | Bytes | Meaning |
 |---|---|
-| header, 16 bytes | `PSG` `1A`, the version in byte 4, the frame rate in byte 5 (version 10 and later; else 50 Hz) |
-| header, 4 bytes | `PSG` `1A` and a version byte `FF`, which also opens frame 1; 50 Hz |
+| header, 16 bytes | `PSG` `1A`, the version in byte 4, the frame rate in byte 5 (version 10 and later, else 50 Hz) |
+| header, 4 bytes | `PSG` `1A` and a version byte `FF`, which also opens frame 1. The frame rate is 50 Hz |
 | `FF` | the next frame |
 | `FE N` | N × 4 frames (`N` = 0: no frame) |
 | `FD` | the end of the music |
-| `R V` | a register write: `R` = `00`-`0F` chip 0, `80`-`8F` chip 1; other `R` are skipped |
+| `R V` | a register write: `R` = `00`-`0F` chip 0, `80`-`8F` chip 1, other `R` are skipped |
 
 **Behavior.**
 
@@ -519,10 +521,10 @@ can wait a few frames before the first one, so that the sender fills the buffer.
   chips are muted. The next data plays on.
 - The player stays on until the reset of the streamer. In the player a printable byte is never a
   register of a PSG file, so a text line works there too:
-  - the signature of the next file starts the next file;
-  - the commands of the streamer work;
-  - the config command ends the player: a host is connected, and the stream goes on;
-  - the `HS` command is ignored: a host starts in the stream after the reset.
+  - The signature of the next file starts the next file.
+  - The commands of the streamer work.
+  - The config command ends the player: a host is connected, and the stream goes on.
+  - The `HS` command is ignored: a host starts in the stream after the reset.
 
 ## Firmware
 
@@ -563,55 +565,6 @@ not use them.
 | `save` | saves the config in use to EEPROM and replies it, e.g. `ACB1773400` |
 | `ACB1773400` | the [config command](#config-command): sets the stereo and the clock, replies the info |
 
-### Software
-
-**PSG-Tools**
-
-[PSG-Tools](https://github.com/Yevgeniy-Olexandrenko/psg-tools) supports the whole protocol: the
-info, the config command, the high speed and TurboSound. Give it the index of the COM port of
-the streamer:
-
-```powershell
-psg-tools-x64.exe -p 3 music\
-```
-
-The stereo comes from the `--chip-output` option, for example `--chip-output Stereo ACB`. For a
-track with the AY8930 expanded mode it asks only for ABC or ACB, as the protocol requires.
-
-PSG-Tools also converts tracks to PSG files for the [PSG player](#psg-player-optional):
-
-```powershell
-psg-tools-x64.exe track.pt3 -o track.psg
-```
-
-**AYPlayer**
-
-AYPlayer (from version 6.0) sends only frames: `FF` and registers 0-13 at 57600 8N1, without
-text. Choose the COM port of the streamer as its output. To play with another stereo or clock,
-first set the config from a terminal and save it (see [Saved config](#saved-config)).
-
-**Terminal (Tera Term)**
-
-A terminal gives the [terminal commands](#terminal-commands) and the
-[PSG player](#psg-player-optional). Close the host before you connect the terminal: only one
-program can open the port.
-
-| Setting | Value |
-|---|---|
-| Setup → Serial port | the COM port of the streamer, 57600 baud, 8N1, flow control **Xon/Xoff** |
-| Setup → Terminal | New-line Transmit: **CR** or **LF** (one byte) |
-| File → Send file | option **Binary** |
-| Delay type | per sendsize |
-| Send size | 64 |
-| Delay time | 2 ms |
-
-To play a file, use File → Send file with the settings above. Without the send size, the USB
-serial driver can send about 2 KB after XOFF, and the buffer of the streamer overflows.
-
-> [!NOTE]
-> The terminal resets the MCU when it opens the port, so the saved config applies, and a config
-> set by a host before is lost.
-
 ### Build and flash
 
 The sketch uses no Arduino libraries. Arduino IDE 1.8.19 (AVR core 1.8.3) is tested.
@@ -649,3 +602,54 @@ The build prints the flash and RAM use at the end. The firmware is in
 `aym-build\firmware.ino.hex`.
 
 </details>
+
+## Software
+
+Programs that work with AYM Streamer.
+
+### PSG-Tools
+
+[PSG-Tools](https://github.com/Yevgeniy-Olexandrenko/psg-tools) supports the whole protocol: the
+info, the config command, the high speed and TurboSound. Give it the index of the COM port of
+the streamer:
+
+```powershell
+psg-tools-x64.exe -p 3 music\
+```
+
+The stereo comes from the `--chip-output` option, for example `--chip-output Stereo ACB`. For a
+track with the AY8930 expanded mode it asks only for ABC or ACB, as the protocol requires.
+
+PSG-Tools also converts tracks to PSG files for the [PSG player](#psg-player-optional):
+
+```powershell
+psg-tools-x64.exe track.pt3 -o track.psg
+```
+
+### AYPlayer
+
+AYPlayer (from version 6.0) sends only frames: `FF` and registers 0-13 at 57600 8N1, without
+text. Choose the COM port of the streamer as its output. To play with another stereo or clock,
+first set the config from a terminal and save it (see [Saved config](#saved-config)).
+
+### Terminal (Tera Term)
+
+A terminal gives the [terminal commands](#terminal-commands) and the
+[PSG player](#psg-player-optional). Close the host before you connect the terminal: only one
+program can open the port.
+
+| Setting | Value |
+|---|---|
+| Setup → Serial port | the COM port of the streamer, 57600 baud, 8N1, flow control **Xon/Xoff** |
+| Setup → Terminal | New-line Transmit: **CR** or **LF** (one byte) |
+| File → Send file | option **Binary** |
+| Delay type | per sendsize |
+| Send size | 64 |
+| Delay time | 2 ms |
+
+To play a file, use File → Send file with the settings above. Without the send size, the USB
+serial driver can send about 2 KB after XOFF, and the buffer of the streamer overflows.
+
+> [!NOTE]
+> The terminal resets the MCU when it opens the port, so the saved config applies, and a config
+> set by a host before is lost.

@@ -4,15 +4,6 @@ AYM Streamer plays a real PSG sound chip from a PC. The host streams register wr
 serial port; the firmware writes them to one or two chips (AY-3-8910/8912, YM2149F, AY8930), and
 the analog output of the chips goes to a stereo jack.
 
-```mermaid
-flowchart LR
-    H["Host<br/>(player, tracker, emulator)"] -- "USB serial<br/>frames + text" --> M["Streamer MCU<br/>ATmega328P"]
-    M -- "info, replies" --> H
-    M -- "PSG bus" --> P0["Chip 0"]
-    M -. "TurboSound" .-> P1["Chip 1"]
-    P0 & P1 --> A(("Audio<br/>L / R"))
-```
-
 This document describes the serial protocol for host developers. You can add streamer support to
 a host with it alone, without the firmware sources.
 
@@ -20,7 +11,7 @@ a host with it alone, without the firmware sources.
 
 - [Serial protocol](#serial-protocol)
   - [Overview](#overview)
-  - [Minimal compatible protocol](#minimal-compatible-protocol)
+  - [Minimal compatible exchange](#minimal-compatible-exchange)
   - [Link](#link)
   - [Session](#session)
   - [Info](#info)
@@ -33,8 +24,6 @@ a host with it alone, without the firmware sources.
   - [PSG player](#psg-player)
   - [Terminal commands](#terminal-commands)
 
----
-
 ## Serial protocol
 
 ### Overview
@@ -43,34 +32,28 @@ The protocol is one byte stream in each direction:
 
 - **Frames** (binary) carry the register writes, one packet per frame of the track.
 - **Text lines** (ASCII) between the frames carry the commands of the host and the replies of
-  the streamer.
+  the streamer: the [info](#info), the [config command](#config-command) and the
+  [high speed](#high-speed) command.
 
-The protocol has levels. A host uses as many of them as it needs, and each level works with a
-streamer of a lower level:
+All text is optional. A host that sends only frames works with the streamer, and a host works
+with a streamer that sends no text: it then uses the [defaults](#defaults).
 
-| Level | The host does | The host gets |
-|:-:|---|---|
-| **1** | sends [frames](#frames) | sound, with the [defaults](#defaults) for everything else |
-| **2** | resets the MCU, reads the [info](#info), sends the [config](#config-command) before each track | chip types, TurboSound, stereo and clock processing on the streamer |
-| **3** | switches to the [high speed](#high-speed) | 250000 baud instead of 57600 |
+### Minimal compatible exchange
 
----
-
-### Minimal compatible protocol
-
-Level 1 is the whole protocol for a simple host or a simple streamer. It is a good start for a
-new implementation, and every streamer and host must support it.
+The simplest exchange has frames only, in both directions nothing else: the host sends frames,
+the streamer sends nothing. This is the common ground of simple hosts and simple streamers, and
+the AYM Streamer keeps it working.
 
 > [!TIP]
-> **The minimal protocol in one line:** at 57600 8N1, send `FF` and then `register, value` pairs
-> for each frame. Nothing comes back.
+> At 57600 8N1, send `FF` and then `register, value` pairs (registers 0-13) for each frame.
+> Nothing comes back.
 
-#### Minimal host
+**Host**
 
 ```c
 open_port(57600, 8N1);               // DTR and RTS off
 
-for (each frame of the track)        // usually 50 times per second
+for (each frame of the track)        // at the frame rate of the track, usually 50 Hz
 {
     write(0xFF);                     // the frame marker
     for (each register r in 0..13 that changed)
@@ -81,31 +64,24 @@ for (each frame of the track)        // usually 50 times per second
     wait_for_next_frame_time();
 }
 
-// silence: volumes to 0, and a marker that writes this frame to the chip
+// a silent frame: volumes to 0, then a marker
 write(0xFF, 0x08, 0x00, 0x09, 0x00, 0x0A, 0x00, 0xFF);
 close_port();
 ```
 
-- In the first frame send all registers 0-13: the state of the chip is not known.
-- Send each frame as one packet, at the frame time of the track. The streamer does not keep
-  time; the frame rate of the host is the tempo of the music.
-- Use stereo ABC and a chip clock of 1773400 Hz (see [Defaults](#defaults)): convert the tone,
-  noise and envelope periods of the track to this clock yourself.
+- Without the config command nothing resets the chips between two tracks: send all registers
+  0-13 in the first frame of a track.
+- The stereo is ABC and the clock is 1773400 Hz (the [defaults](#defaults)): the host converts
+  the periods of the track to this clock itself.
+- The last `FF` makes the Advanced streamer write the silent frame at once (it writes a frame
+  when the next `FF` comes). Without it, the streamer mutes the chips after 100 ms.
 
-#### Minimal streamer
+**Streamer**
 
-- Open the serial port at 57600 8N1.
-- Parse the stream: `FF` starts a frame, then `address, data` pairs follow; write each pair to
-  the chip.
-- Any other address is an error: ignore all bytes until the next `FF`. (`FE` selects chip 1 on a
-  TurboSound board; a single chip streamer can treat it as an error too.)
-- Send nothing. A streamer that sends no info is valid: the host uses the [defaults](#defaults).
-
-> [!NOTE]
-> A full streamer must also accept a level 1 host: no reset, no info is read, no config comes,
-> only frames. The AYM Streamer plays such a stream with its saved or default config.
-
----
+- Opens the serial port at 57600 8N1.
+- Reads `FF`, then `address, data` pairs, and writes each pair to the chip.
+- Skips the bytes up to the next `FF` after a bad address.
+- Sends nothing: the host then uses the [defaults](#defaults) and sends no text.
 
 ### Link
 
@@ -120,39 +96,13 @@ close_port();
 > [!IMPORTANT]
 > The streamer always starts at 57600 baud, also after it used the high speed.
 
----
-
 ### Session
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant H as Host
-    participant S as Streamer
-    H->>S: open the port at 57600 8N1, DTR and RTS off
-    H->>S: RTS pulse (MCU reset)
-    Note over S: bootloader, chip detection (1-2 s)
-    S-->>H: info (read up to 3 s)
-    opt the info has HS250000
-        H->>S: HS250000
-        S-->>H: HS250000
-        Note over H,S: both go to 250000 baud
-    end
-    loop each track
-        H->>S: config ABC1773400
-        S-->>H: info with the config in use
-        loop each frame of the track
-            H->>S: FF addr data ... FE addr data ...
-        end
-    end
-    H->>S: silent frame
-```
-
 1. Open the port at 57600 8N1 with DTR and RTS off.
-2. Reset the MCU: RTS off, wait 20 ms, RTS on, wait 20 ms, RTS off. The falling edge of RTS# resets
-   the MCU.
-3. Read the [info](#info) for up to 3 s. If no info comes, the streamer is a simple one: use the
-   [defaults](#defaults).
+2. Reset the MCU: RTS off, wait 20 ms, RTS on, wait 20 ms, RTS off. The falling edge of RTS#
+   resets the MCU.
+3. Read the [info](#info) for up to 3 s. If no info comes, use the [defaults](#defaults) and
+   send no text.
 4. Optional: if the info has an `HS…` line, go to the [high speed](#high-speed).
 5. Before each track, send the [config command](#config-command) and read the info that comes
    back.
@@ -163,12 +113,10 @@ sequenceDiagram
 > Do not reopen the port during a session. A reopen can toggle RTS and reset the MCU, and the
 > streamer then loses the high speed and the config.
 
----
-
 ### Info
 
 The streamer sends its info when it starts (that is, after the reset of step 2) and as the reply
-to the config command. The info is one burst of lines: read until no byte comes for about 50 ms.
+to the config command. The info is one burst of lines: read until no byte comes for 50 ms.
 
 ```
 Advanced
@@ -186,10 +134,10 @@ ABC1773400
 
 **Rules**
 
-- Each line is optional, and the lines can come in any order. Recognize a line by its form, and
-  skip the lines you do not know: later firmwares can add new lines.
+- Each line is optional, and each line has its own form. Recognize a line by its form, and skip
+  the lines you do not know.
 - A line that is missing keeps its last known value (or the [default](#defaults)).
-- The chips line has one name on a single chip board and two names on a TurboSound board. With
+- The chips line has two names on a TurboSound board and one name on a single chip board. With
   one name, the streamer never has chip 1.
 
 **Chip names**
@@ -203,8 +151,6 @@ ABC1773400
 | `NONE` | no chip in the socket |
 | `Unknown` | a chip that the firmware does not know; use it as a compatible AY |
 
----
-
 ### Defaults
 
 Use these values for a streamer that sends no info, and for each line that the info does not
@@ -217,10 +163,7 @@ have:
 | High speed | none |
 
 > [!CAUTION]
-> Do not send text (the config command and others) to a streamer that sent no info. A simple
-> streamer does not know text, and it can write the text bytes to the chip as registers.
-
----
+> Do not send the config command to a streamer that sent no info.
 
 ### Config command
 
@@ -231,7 +174,7 @@ ABC1773400\n
 | Part | Value |
 |---|---|
 | 3 letters | the order of the channels A, B, C from the left to the right: `ABC`, `ACB`, `BAC`, `BCA`, `CAB`, `CBA` |
-| 7 digits | the chip clock of the track in Hz, `1000000`-`2000000` |
+| 7 digits | the chip clock of the track in Hz |
 
 When the streamer gets the config, it:
 
@@ -252,29 +195,10 @@ The host reads the reply and sets its output from it:
 | no config line | uses its last known config (from the info at the start, or the default) |
 | the chips line | uses chip 1 only if the track has two chips and the line has chip 1, not `NONE` |
 
----
-
 ### High speed
 
 When the info has `HS250000`, the host can go to 250000 baud. It is optional: the frames of real
 tracks need about 1 KB/s at most, and 57600 baud gives 5.7 KB/s.
-
-```mermaid
-sequenceDiagram
-    participant H as Host
-    participant S as Streamer
-    H->>S: HS250000 (at 57600)
-    S-->>H: HS250000 (at 57600)
-    Note over S: waits until the reply is out, goes to 250000
-    Note over H: sets the open port to 250000
-    H->>S: config ABC1773400 (at 250000)
-    alt the info comes back
-        S-->>H: info
-        Note over H,S: the link works at 250000
-    else no reply or no info
-        Note over H: sets the port to 57600 and resets the MCU
-    end
-```
 
 1. Send `HS250000\n` at 57600 baud, and then send nothing until the reply comes.
 2. The streamer replies `HS250000` at 57600, waits until the line is out, and goes to 250000.
@@ -286,8 +210,6 @@ sequenceDiagram
 The high speed lasts until the next MCU reset. An `HS` line with another speed is not a command
 for this streamer, and it gets no reply.
 
----
-
 ### Frames
 
 One frame is one packet. Send it at once:
@@ -297,13 +219,19 @@ FF  addr data  addr data ...      chip 0
 FE  addr data  addr data ...      chip 1 (TurboSound only)
 ```
 
-For example, this frame sets a tone on channel A of chip 0 and mutes channel A of chip 1:
+An example frame:
 
 ```
-FF 00 1C 01 01 07 3E 08 0F   FE 08 00
-│  └─R0┘ └─R1┘ └─R7┘ └─R8┘   │  └─R8┘
-chip 0                       chip 1
+FF 00 1C 01 01 08 0F FE 08 00
 ```
+
+| Bytes | Meaning |
+|---|---|
+| `FF` | a new frame, chip 0 |
+| `00 1C`, `01 01` | R0, R1: the tone period of channel A |
+| `08 0F` | R8: the volume of channel A is 15 |
+| `FE` | chip 1 |
+| `08 00` | R8: the volume of channel A is 0 |
 
 **Rules**
 
@@ -313,28 +241,20 @@ chip 0                       chip 1
 - An empty frame (`FF` alone) is valid.
 - A chip that the board does not have (chip 1 on a single chip board) ignores its writes.
 
-**How the streamer reads the stream**
+**A byte where an address is expected**
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> Skip
-    Skip --> Address : FF
-    Address --> Address : FF new frame, FE chip 1
-    Address --> Data : 00-0F
-    Data --> Address : any byte
-    Address --> Skip : 10-1F, 7F-FD
-    Address --> Text : 20-7E
-    Skip --> Text : 20-7E
-    Text --> Skip : CR or LF
-    Text --> Address : FF
-```
+| Byte | Meaning |
+|---|---|
+| `00`-`0F` | a register address, the data byte follows |
+| `FF` | a new frame, chip 0 |
+| `FE` | chip 1 |
+| `20`-`7E` | the start of a text line (a command) |
+| `10`-`1F`, `7F`-`FD` | a bad address: the streamer skips all bytes until the next `FF` |
 
-- **Text.** A printable byte (`20`-`7E`) where an address is expected starts a text line, and
-  `\r` or `\n` ends it. Thus a command can come between two frames. After the text, the streamer
-  waits for `FF`. A text line is 16 characters at most: a longer line is ignored.
-- **Errors.** A bad address (`10`-`1F`, `7F`-`FD`) or a lost byte makes the streamer skip all
-  bytes until the next `FF`.
+- **Text.** A text line ends with `\r` or `\n`; after it the streamer waits for `FF`. A text line
+  is 16 characters at most: a longer line is ignored. Thus a command can come between two frames.
+- **Lost bytes.** A lost byte (a frame error, an overrun) also makes the streamer skip all bytes
+  until the next `FF`.
 
 > [!TIP]
 > End a command with **one** byte, `\n` or `\r`. In the stream a second byte does no harm, but in
@@ -347,8 +267,6 @@ stateDiagram-v2
 - If no `FF` comes for 100 ms, the streamer mutes the chips (volumes to 0). Advanced keeps its
   state, so the next frame restores the sound. Basic does not.
 - Registers 14 and 15 (I/O ports) are written by Basic and ignored by Advanced.
-
----
 
 ### Envelope and AY8930 expanded mode
 
@@ -378,8 +296,6 @@ Each of these R13 writes restarts envelope A. For a track with the expanded mode
 `ABC` or `ACB` only: the other layouts move channel A to another output channel, and each bank
 switch then restarts the envelope of that channel.
 
----
-
 ### Basic and Advanced
 
 The streamer has two firmware types. The [info](#info) tells the host which one it talks to.
@@ -394,10 +310,8 @@ The streamer has two firmware types. The [info](#info) tells the host which one 
 | AY8930 | registers as they come | expanded mode banks, pure envelope fix |
 
 > [!NOTE]
-> A host does not need two code paths: it sends the config and follows the reply. The reply of
-> Basic simply has `ABC` and a real clock that the host then converts to.
-
----
+> The host handles both types in the same way: it sends the config and follows the reply. The
+> reply of Basic has `ABC` and the real clock, and the host converts the track to them.
 
 ### PSG player
 
@@ -443,8 +357,6 @@ Without the send size, the USB serial driver can send about 2 KB after XOFF, and
 the streamer overflows.
 
 </details>
-
----
 
 ### Terminal commands
 

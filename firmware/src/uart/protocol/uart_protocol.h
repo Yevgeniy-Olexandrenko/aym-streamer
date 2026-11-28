@@ -48,15 +48,21 @@ namespace UART
 		}
 
 		// The info of the streamer, sent when the port opens (the MCU
-		// starts) and as the reply to the config command, 3 lines: the
-		// type, the chips 'AY8910+NONE', the config in use 'ABC1773400'.
+		// starts) and as the reply to the config command, 4 lines: the
+		// type, the high speed 'HS250000', the chips (chip 0 + chip 1 on
+		// a TurboSound board, chip 0 only on a single chip board), the
+		// config in use 'ABC1773400'.
 		static void SendInfo(psg_t& psg)
 		{
 			WriteText(is_advanced() ? PSTR("Advanced") : PSTR("Basic"));
 			WriteLineEnd();
+			WriteHighSpeed();
+			WriteLineEnd();
 
+			// TurboSound 'AY8910+VARIANT', a single chip 'AY8930'
+			const uint8_t chips = (psg.GetBoard() == PSG::Board::TurboSound ? 2 : 1);
 			uint8_t selected = psg.GetSelected();
-			for (uint8_t chip = 0; chip < 2; ++chip)
+			for (uint8_t chip = 0; chip < chips; ++chip)
 			{
 				if (chip) WriteText(PSTR("+"));
 				psg.Select(chip);
@@ -99,6 +105,10 @@ namespace UART
 				case Event::Config:
 					SetConfig(psg, m_parser.GetConfig());
 					SendInfo(psg);
+					break;
+
+				case Event::Speed:
+					set_speed();
 					break;
 
 				case Event::Text:
@@ -159,6 +169,11 @@ namespace UART
 					if (m_handler) m_handler(m_parser.GetText());
 					break;
 
+				case Event::Speed:
+					// ignored: the speed command is for a host, and a host
+					// starts in the stream after the MCU reset
+					break;
+
 				case Event::Config:
 					// a host: the parser is back to its stream
 					m_play = false;
@@ -189,6 +204,15 @@ namespace UART
 				m_late = false;
 			}
 			else m_late = true;
+		}
+
+		// The speed command: the streamer replies the same line at the
+		// old speed and goes to the high speed, the host follows it.
+		void set_speed()
+		{
+			WriteHighSpeed();
+			WriteLineEnd();
+			m_parser.SetHighSpeed();
 		}
 
 		void start_play(psg_t& psg)

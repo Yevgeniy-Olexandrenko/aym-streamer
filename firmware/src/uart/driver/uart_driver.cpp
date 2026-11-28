@@ -8,9 +8,9 @@ namespace UART
 	{
 		// double speed mode (U2X0): baud = F_CPU / 8 / (UBRR0 + 1),
 		// at 16 MHz UBRR0 = 34 gives 57143 baud (-0.8%), the normal
-		// mode gives 58824 baud (+2.1%)
-		static constexpr uint32_t BAUD = 57600;
-		static constexpr uint16_t UBRR = uint16_t((uint32_t(F_CPU) + 4 * BAUD) / (8 * BAUD) - 1);
+		// mode gives 58824 baud (+2.1%); UBRR0 = 7 gives 250000 baud
+		static constexpr uint16_t UBRR    = uint16_t((uint32_t(F_CPU) + 4 * BAUD) / (8 * BAUD) - 1);
+		static constexpr uint16_t UBRR_HS = uint16_t((uint32_t(F_CPU) + 4 * BAUD_HS) / (8 * BAUD_HS) - 1);
 
 		// 256 bytes: the one-byte indexes wrap by themselves, one cell
 		// stays empty to tell a full buffer from an empty one
@@ -67,12 +67,18 @@ namespace UART
 			// UDRE0 is set when the transmit buffer can take a byte. The
 			// RX ISR can send XOFF between the check and the write: the
 			// check is done again with interrupts off, the wait is not.
+			// TXC0 is cleared (write 1) for SetHighSpeed, the error flags
+			// of UCSR0A must be written 0.
 			for (;;)
 			{
 				while (!(UCSR0A & (1 << UDRE0)));
 				uint8_t sreg = SREG; cli();
 				bool ready = (UCSR0A & (1 << UDRE0));
-				if (ready) UDR0 = data;
+				if (ready)
+				{
+					UDR0 = data;
+					UCSR0A = (1 << U2X0 | 1 << TXC0);
+				}
 				SREG = sreg;
 				if (ready) return;
 			}
@@ -87,6 +93,14 @@ namespace UART
 				Write(XON);
 				s_paused = false;
 			}
+		}
+
+		void SetHighSpeed()
+		{
+			// TXC0 is set when the last byte is out of the shift register:
+			// the reply goes at the old speed, the host switches after it
+			while (!(UCSR0A & (1 << TXC0)));
+			UBRR0 = UBRR_HS;
 		}
 	}
 }

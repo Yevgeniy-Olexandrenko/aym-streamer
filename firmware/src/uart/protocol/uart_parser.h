@@ -11,8 +11,9 @@ namespace UART
 	//
 	// A printable char where an address is expected starts a text,
 	// '\r' or '\n' ends it. The config command 'ABC1773400' sets the
-	// stereo and the clock. Other texts are the terminal commands of
-	// the streamer, they are not a part of the protocol.
+	// stereo and the clock. The speed command 'HS250000' asks for the
+	// high speed of the streamer. Other texts are the terminal commands
+	// of the streamer, they are not a part of the protocol.
 	//
 	// The text 'PSG' with 0x1A starts the player: a PSG file of psg-tools
 	// (a header of 16 or 4 bytes, then 0xFF a frame, 0xFE N N * 4 frames,
@@ -33,6 +34,7 @@ namespace UART
 			Chip1,    // 0xFE: chip 1
 			Register, // a register: GetAddr, GetData, player: GetChip
 			Config,   // the config command: GetConfig
+			Speed,    // the speed command with the high speed of the streamer
 			Text,     // other text command: GetText
 			Timeout,  // no frame for 100 ms
 			Play,     // the player starts a file: GetFrameRate
@@ -56,12 +58,16 @@ namespace UART
 		// the stereo and the clock of the config command
 		const psg_config_t& GetConfig() const { return m_config; }
 
+		// go to the high speed after the reply to the speed command
+		void SetHighSpeed();
+
 	private:
 		Event parse_byte(uint8_t data);
 		void  start_text(uint8_t data);
 		Event parse_text_byte(uint8_t data);
 		Event parse_text();
 		bool  parse_config();
+		bool  parse_speed();
 		Event parse_play(uint8_t data);
 		Event start_play();
 		void  leave_play();

@@ -93,7 +93,9 @@ Layered, each layer only uses the one below:
   for the transmitter (short replies only, no TX buffer). `SetFlowControl` (the player only)
   turns on XON/XOFF: the ISR sends XOFF at 120 bytes, `Read` sends XON at 60. Measured with Tera
   Term in 64-byte chunks: up to 2 chunks (~120 bytes) still come after XOFF; without chunks the
-  CH340 driver sends ~2 KB after it.
+  CH340 driver sends ~2 KB after it. `SetHighSpeed` goes to `BAUD_HS` (250000, `UBRR0` = 7, no
+  error at 16 MHz; 115200 would be +2.1%) when the last byte is out (`Write` clears `TXC0`, the
+  wait is for it); `UART_BAUD_HS` makes the text `HS250000` at compile time.
 - `uart/protocol/` is the protocol of the streamer, in components: `psg_config.h`
   (`psg_config_t`, the stereo and the clock), `uart_text` (the text output), `uart_parser`
   (`UART::Parser`), `frame_timer` (`UART::FrameTimer` of the player), `uart_protocol.h`
@@ -111,8 +113,9 @@ Layered, each layer only uses the one below:
   `set_stereo`, `get_stereo`), the models have no stubs for the protocol.
   It also gives the streamer `SetConfig` (a `psg_config_t`, the stereo and the clock; resets the
   chips, no reply), `GetConfig` (the config the chips use, from the model) and `SendInfo` (the
-  info, 3 lines: at the start and as the reply to the config command); `uart_text` has the text
-  output helpers (`WriteText`, `WriteHexU32`, `WriteConfig`, `WriteChipName`, `WriteLineEnd`).
+  info, 4 lines: at the start and as the reply to the config command); `uart_text` has the text
+  output helpers (`WriteText`, `WriteHexU32`, `WriteConfig`, `WriteHighSpeed`, `WriteChipName`,
+  `WriteLineEnd`).
 - The player, a part of the protocol: the text `PSG` with `0x1A` (the signature of a PSG file)
   starts it, so a terminal can play a PSG file of psg-tools without a host. Tera Term: Flow control
   Xon/Xoff, Send file Binary, Delay type "per sendsize", Send size 64, Delay time 2 ms. The
@@ -132,7 +135,8 @@ Layered, each layer only uses the one below:
 - `firmware.ino` is the streamer: it picks the PSG model with `using PSGModel = PSG::Advanced;` (or
   `PSG::Basic`), two firmwares to study the hardware and the host processing. Its text handler
   has the terminal commands, not a part of the protocol: `info` (the info, as at the start),
-  `chip` (a line `E6D5F1AE - AY8910`, the `ChipId` hash and the type, for each chip),
+  `chip` (a line `E6D5F1AE - AY8910`, the `ChipId` hash and the type, for each chip of the board:
+  2 on a TurboSound board, 1 on a single chip board),
   `save` (the config in use to EEPROM, for Basic the real clock and ABC, with a magic byte and a
   checksum; replies the saved config, e.g. `ABC1750000`). At the start a valid saved config is
   applied, for hosts that do not send one; a host config overrides it until the next start. At
@@ -151,21 +155,35 @@ The host side of the serial protocol is
 and a protocol change must be made on both sides:
 - The open (`DeviceOpen`): the host opens the port at **57600 8N1**, DTR and RTS off, then resets
   the MCU with an RTS edge (RTS on for 20 ms: RTS# resets the MCU through a capacitor). After the
-  bootloader and `Init` the streamer sends its info, 3 lines (`\r\n`): its type
-  (`Advanced`/`Basic`), the chips `AY8910+NONE` (chip 0 + chip 1: `NONE`, `VARIANT`, `AY8910`,
-  `AY8930`, `YM2149`, `Unknown`) and the config it uses (`ABC1773400`, the saved one or the
-  default). The host waits for it up to 3 s. A streamer that sends nothing (AYPlayer, AVR-AY and
-  other simple streamers) gets the defaults: one Compatible chip, ABC, 1.7734 MHz, and no config
-  command. The host does not use `info`, `chip`, `save`: they are for a terminal only.
+  bootloader and `Init` the streamer sends its info, 4 lines (`\r\n`): its type
+  (`Advanced`/`Basic`), its high speed (`HS250000`), the chips and the config it uses (`ABC1773400`,
+  the saved one or the default). The chips line is chip 0 + chip 1 on a TurboSound board
+  (`AY8910+VARIANT`) and chip 0 only on a single chip board or a streamer without TurboSound
+  (`AY8930`); the names are `NONE`, `VARIANT`, `AY8910`, `AY8930`, `YM2149`, `Unknown`. Each line is
+  optional and has its own form: a streamer sends the lines it knows, the host parses each line
+  apart and skips the ones it does not know. The info is one burst: the host waits for it up to 3 s,
+  it ends when no byte comes for 50 ms. A streamer that sends nothing (AYPlayer, AVR-AY and other
+  simple streamers) gets the defaults: one Compatible chip, ABC, 1.7734 MHz, and no config command;
+  a missing line keeps its default. The host does not use `info`, `chip`, `save`: they are for a
+  terminal only.
+- The high speed: a host that sees `HS250000` in the info sends `HS250000\n`. The streamer replies
+  the same line at 57600, waits until it is sent and goes to 250000; the host changes the speed of
+  the open port (no reopen: a reopen can toggle RTS and reset the MCU) and checks the link with
+  the config in use (the reply is the info). On any failure the host goes back to 57600 and resets
+  the MCU, which starts at 57600 again; the high speed lasts until the MCU reset, so each open
+  starts at 57600 (terminals and simple hosts see nothing). Another speed in the command is a
+  text the streamer does not know. The streamer has one high speed, the host takes it or not.
+  The player ignores the command: a host starts in the stream after the MCU reset.
 - The config: before each track (`DeviceInit`) the host sends `ABC1773400\n`, the stereo and the
   clock of the destination chip. The config starts a new stream: the streamer resets the chips (a
   host can send only the changed registers, the last stream leaves nothing) and replies its info,
-  the same 3 lines, with the config it takes (`ACB1773400`). A host takes the info after the open
-  or from this reply; psg-tools takes it from the reply, as it sets the destination chip in
-  `DeviceInit`. Advanced takes both and processes the stream; Basic only
-  sets the nearest clock divider and replies its real clock and `ABC`. The host picks the stereo:
-  for a stream with AY8930 expanded mode only ABC or ACB, as psg-tools does (other layouts move
-  channel A envelope writes to bank B, and each R13 write restarts it).
+  the same lines, with the config it takes (`ACB1773400`); in a reply without the config line the
+  host reorders the channels itself, and the lines that a reply does not have keep their values. A
+  host takes the info after the open or from this reply; psg-tools takes it from the reply, as it
+  sets the destination chip in `DeviceInit`. Advanced takes both and processes the stream; Basic
+  only sets the nearest clock divider and replies its real clock and `ABC`. The host picks the
+  stereo: for a stream with AY8930 expanded mode only ABC or ACB, as psg-tools does (other layouts
+  move channel A envelope writes to bank B, and each R13 write restarts it).
 - The host sets its destination chip from the reply: the clock (its own `ChipClockRateConvert`
   then converts to it), the models (the second chip only for a stream of two chips
   and when the streamer has it, so the UI shows only chip 0 for a one-chip track). When the reply

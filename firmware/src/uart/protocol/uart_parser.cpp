@@ -1,4 +1,5 @@
 #include "uart_parser.h"
+#include "uart_text.h"
 #include "../driver/uart_driver.h"
 #include <avr/io.h>
 
@@ -152,6 +153,7 @@ namespace UART
 		// 0xFF: the text was too long
 		if (m_length > TEXT_SIZE) return Event::None;
 		if (parse_config()) return Event::Config;
+		if (parse_speed()) return Event::Speed;
 
 		m_text[m_length] = '\0';
 		return Event::Text;
@@ -179,6 +181,19 @@ namespace UART
 		m_config.stereo = PSG::Stereo(2 * a + (b > c));
 		m_config.clock = PSG::Clock(clock);
 		return true;
+	}
+
+	bool Parser::parse_speed()
+	{
+		// 'HS250000', the high speed of the streamer only: another
+		// speed is a text that the streamer does not know
+		m_text[m_length] = '\0';
+		return !strcmp_P(m_text, HIGH_SPEED_P);
+	}
+
+	void Parser::SetHighSpeed()
+	{
+		Driver::SetHighSpeed();
 	}
 
 	Parser::Event Parser::parse_play(uint8_t data)

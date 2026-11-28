@@ -50,9 +50,11 @@ static void save_config()
 
 static void send_chips()
 {
-	// 'E6D5F1AE - AY8910' for each chip, the selected chip is kept
+	// 'E6D5F1AE - AY8910' for each chip of the board (2 on a TurboSound
+	// board, 1 on a single chip board), the selected chip is kept
+	const uint8_t chips = (m_psg.GetBoard() == PSG::Board::TurboSound ? 2 : 1);
 	uint8_t selected = m_psg.GetSelected();
-	for (uint8_t chip = 0; chip < 2; ++chip)
+	for (uint8_t chip = 0; chip < chips; ++chip)
 	{
 		m_psg.Select(chip);
 		PSG::ChipId id = m_psg.GetChipId();

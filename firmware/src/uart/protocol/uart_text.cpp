@@ -6,6 +6,10 @@ namespace UART
 	// the channels of each PSG::Stereo value, 3 chars each
 	static const char s_stereo[] PROGMEM = "ABCACBBACBCACABCBA";
 
+	#define TEXT(value) #value
+	#define TEXT_OF(value) TEXT(value)
+	const char HIGH_SPEED_P[] PROGMEM = "HS" TEXT_OF(UART_BAUD_HS);
+
 	void WriteText(const char* text_P)
 	{
 		while (char c = pgm_read_byte(text_P++)) Driver::Write(c);
@@ -30,6 +34,11 @@ namespace UART
 		uint32_t value = uint32_t(config.clock);
 		for (uint8_t i = 7; i-- > 0; value /= 10) digits[i] = char('0' + value % 10);
 		for (uint8_t i = 0; i < 7; ++i) Driver::Write(digits[i]);
+	}
+
+	void WriteHighSpeed()
+	{
+		WriteText(HIGH_SPEED_P);
 	}
 
 	void WriteChipName(PSG::ChipId chipid)

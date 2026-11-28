@@ -152,8 +152,10 @@ psg-tools lives next to this repo at `D:\projects\github\psg-tools` (C++17, Wind
 
 The host side of the serial protocol is
 `psg-tools/psg-tools/psg_audio/sources/player/streamer/Streamer.cpp`. The firmware must match it,
-and a protocol change must be made on both sides. `firmware/README.md` documents the protocol for
-host developers: update it with each protocol change.
+and a protocol change must be made on both sides. `firmware/README.md` has two parts: the protocol
+in general terms, for developers of any streamer or host (no names of our streamer or host
+there), then the AYM Streamer itself (firmware, software, build). Update it with each protocol or
+firmware change.
 - The open (`DeviceOpen`): the host opens the port at **57600 8N1**, DTR and RTS off, then resets
   the MCU with an RTS edge (RTS on for 20 ms: RTS# resets the MCU through a capacitor). After the
   bootloader and `Init` the streamer sends its info, 4 lines (`\r\n`): its type

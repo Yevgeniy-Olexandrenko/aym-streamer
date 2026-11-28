@@ -65,7 +65,7 @@ static void send_chips()
 }
 
 // The text commands for a terminal, they are not a part of the protocol:
-// 'info' - the reply of the config command without a change,
+// 'info' - the info of the streamer, as it is sent when the port opens,
 // 'chip' - the ChipId hash and the type of each chip,
 // 'save' - save the config in use for the next starts, reply 'ABC1773400'.
 static void handle_text(const char* text)
@@ -89,6 +89,10 @@ void setup()
 	m_psg.Init();
 	load_config();
 	m_protocol.Start(handle_text);
+
+	// the host resets the MCU when it opens the port,
+	// so the info comes at each open of the port
+	m_protocol.SendInfo(m_psg);
 }
 
 void loop()

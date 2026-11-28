@@ -1,145 +1,12 @@
 #pragma once
 
-#include <avr/pgmspace.h>
+#include "uart_parser.h"
+#include "uart_text.h"
+#include "frame_timer.h"
 #include "../../psg/model/psg_turbosound.h"
 
 namespace UART
 {
-	struct psg_config_t { PSG::Stereo stereo; PSG::Clock clock; };
-
-	// text output for the replies of the streamer
-	void WriteText(const char* text_P);
-	void WriteHexU32(uint32_t value);
-	void WriteConfig(const psg_config_t& config);
-	void WriteChipName(PSG::ChipId chipid);
-	void WriteLineEnd();
-
-	// The stream of the host: each frame is one packet, 0xFF (chip 0)
-	// and for TurboSound 0xFE (chip 1), each followed by the 'addr, data'
-	// pairs of the changed registers. Addresses are 0x00-0x0F, so 0xFF
-	// and 0xFE are markers only where an address is expected.
-	//
-	// A printable char where an address is expected starts a text command,
-	// '\r' or '\n' ends it. The command 'ABC1773400' sets the stereo and
-	// the clock, the protocol replies with SendInfo. Other commands go to
-	// the text handler of the streamer.
-	//
-	// The text 'PSG' with 0x1A starts the player: a PSG file of psg-tools
-	// (a header of 16 or 4 bytes, then 0xFF a frame, 0xFE N N * 4 frames,
-	// 0xFD the end, 'R V' a register: 0x00-0x0F chip 0, 0x80-0x8F chip 1).
-	// The sender is paced by XON/XOFF. 0xFD, or no byte for 100 ms while
-	// the player waits for one (a pause, the end), mutes the chips. The
-	// player stays on until the MCU reset. A printable char is never an
-	// address of a PSG file: in the player it starts a text too, so the
-	// next file and the commands work. The config command comes from a
-	// host: it ends the player, the stream of the host goes on.
-	class Parser
-	{
-	public:
-		enum class Event : uint8_t
-		{
-			None,     // no more received bytes
-			Frame,    // 0xFF: a new frame, chip 0
-			Chip1,    // 0xFE: chip 1
-			Register, // a register: GetAddr, GetData, player: GetChip
-			Config,   // the config command: GetConfig
-			Text,     // other text command: GetText
-			Timeout,  // no frame for 100 ms
-			Play,     // the player starts a file: GetFrameRate
-			PlayFrame,// the player frame ends, the next is GetFrames later
-			PlayMute  // the player has no data: a pause or the end
-		};
-
-		// open the UART and start the frame timer
-		void Start();
-
-		// take the next event from the received bytes
-		Event Next();
-
-		uint8_t     GetAddr()   const { return m_addr; }
-		uint8_t     GetData()   const { return m_data; }
-		const char* GetText()   const { return m_text; }
-		uint8_t     GetChip()   const { return m_chip; }
-		uint8_t     GetFrameRate() const { return m_rate; }
-		uint16_t    GetFrames() const { return m_frames; }
-
-		// the stereo and the clock of the config command
-		const psg_config_t& GetConfig() const { return m_config; }
-
-	private:
-		Event parse_byte(uint8_t data);
-		void  start_text(uint8_t data);
-		Event parse_text_byte(uint8_t data);
-		Event parse_text();
-		bool  parse_config();
-		Event parse_play(uint8_t data);
-		Event start_play();
-		void  leave_play();
-
-		static bool is_printable(uint8_t data) { return (data >= 0x20 && data < 0x7F); }
-
-	private:
-		enum class State : uint8_t
-		{
-			Marker,  // wait for 0xFF after a start, an error or a timeout
-			Address, // wait for a marker, an address or a text
-			Data,    // wait for the data of the address
-			Text,    // wait for the end of the text
-
-			// the player, from Header on
-			Header,  // the header of the PSG file
-			PlayAddr,// wait for a marker or a register
-			PlayData,// wait for the data of the register
-			PlaySkip // wait for N of 0xFE N
-		};
-
-		static constexpr uint8_t TEXT_SIZE = 16;
-
-		State       m_state{ State::Marker };
-		uint8_t     m_addr{ 0 };
-		uint8_t     m_data{ 0 };
-		uint8_t     m_errors{ 0 };      // last error count of the driver
-		bool        m_playing{ false }; // frames come, the chips sound
-		uint16_t    m_frame_time{ 0 };  // Timer1 count at the last frame
-		uint8_t     m_length{ 0 };      // 0xFF when the text is too long
-		char        m_text[TEXT_SIZE + 1];
-		psg_config_t m_config{ PSG::Stereo::ABC, PSG::Clock::F_DEF };
-
-		// the player
-		bool        m_player{ false };  // the player is on
-		uint8_t     m_chip{ 0 };        // chip of the register
-		uint8_t     m_rate{ 50 };       // frames per second
-		uint16_t    m_frames{ 1 };      // frames to the next frame
-		bool        m_waiting{ false }; // no byte at the last Next
-		bool        m_muted{ false };   // PlayMute is sent for this wait
-		uint16_t    m_wait_time{ 0 };   // Timer1 count when the wait began
-	};
-
-	// The frame clock of the player on Timer1 (F_CPU / 1024, 64 us). The
-	// period has a fraction: 50 Hz is 312.5 counts, the ticks keep it.
-	class FrameTimer
-	{
-	public:
-		// the first tick comes 'delay' frames later
-		void Start(uint8_t rate, uint8_t delay);
-
-		// the time of the tick has come
-		bool IsDue() const;
-
-		// the next tick, one frame after the last tick
-		void Next();
-
-		// the next tick, one frame after now (after a late frame)
-		void Restart();
-
-	private:
-		uint16_t m_tick{ 0 };   // Timer1 count of the next tick
-		uint16_t m_period{ 0 }; // counts of one frame
-		uint8_t  m_rest{ 0 };   // fraction of the period, in 1/rate
-		uint8_t  m_sum{ 0 };    // sum of the fractions, in 1/rate
-		uint8_t  m_rate{ 50 };
-	};
-
 	// The host stream and the PSG player to the TurboSound chips of Basic
 	// or of Advanced model.
 	template<class PSGModel>
@@ -164,7 +31,8 @@ namespace UART
 		}
 
 		// Apply a config as the config command does, without a reply.
-		// The reset puts the chips into a known state before a new stream.
+		// The config starts a new stream: the reset clears the registers
+		// of the last stream, a host can send only the changed ones.
 		static void SetConfig(psg_t& psg, const psg_config_t& config)
 		{
 			psg.Reset();
@@ -172,30 +40,33 @@ namespace UART
 			set_stereo(psg, config.stereo);
 		}
 
-		// The config the chips use, as the reply gives it: Advanced
-		// clamps the clock to 1-2 MHz, Basic plays ABC on the real clock.
+		// The config the chips use: Advanced clamps the
+		// clock to 1-2 MHz, Basic plays ABC on the real clock.
 		static psg_config_t GetConfig(psg_t& psg)
 		{
 			return psg_config_t{ get_stereo(psg), psg.GetClock() };
 		}
 
-		// The reply to the config command, 4 lines: the streamer type, the
-		// stereo and the clock it uses, the type of chip 0 and of chip 1.
+		// The info of the streamer, sent when the port opens (the MCU
+		// starts) and as the reply to the config command, 3 lines: the
+		// type, the chips 'AY8910+NONE', the config in use 'ABC1773400'.
 		static void SendInfo(psg_t& psg)
 		{
 			WriteText(is_advanced() ? PSTR("Advanced") : PSTR("Basic"));
-			WriteLineEnd();
-			WriteConfig(GetConfig(psg));
 			WriteLineEnd();
 
 			uint8_t selected = psg.GetSelected();
 			for (uint8_t chip = 0; chip < 2; ++chip)
 			{
+				if (chip) WriteText(PSTR("+"));
 				psg.Select(chip);
 				WriteChipName(psg.GetChipId());
-				WriteLineEnd();
 			}
 			psg.Select(selected);
+			WriteLineEnd();
+
+			WriteConfig(GetConfig(psg));
+			WriteLineEnd();
 		}
 
 	private:

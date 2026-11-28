@@ -1,62 +1,12 @@
-#include "uart_protocol.h"
+#include "uart_parser.h"
 #include "../driver/uart_driver.h"
 #include <avr/io.h>
-#include <avr/pgmspace.h>
 
 namespace UART
 {
 	// Timer1 counts at F_CPU / 1024 (64 us at 16 MHz, it wraps after 4.2 s).
-	// When no frame comes for 100 ms (5 frames at 50 Hz), the chips are reset.
+	// No frame for 100 ms (5 frames at 50 Hz) is a stop of the host.
 	static constexpr uint16_t FRAME_TIMEOUT = uint16_t(uint32_t(F_CPU) / 1024 / 10);
-
-	// the channels of each PSG::Stereo value, 3 chars each
-	static const char s_stereo[] PROGMEM = "ABCACBBACBCACABCBA";
-
-	void WriteText(const char* text_P)
-	{
-		while (char c = pgm_read_byte(text_P++)) Driver::Write(c);
-	}
-
-	void WriteHexU32(uint32_t value)
-	{
-		for (uint8_t i = 8; i-- > 0;)
-		{
-			uint8_t digit = uint8_t(value >> (4 * i)) & 0x0F;
-			Driver::Write(digit < 10 ? '0' + digit : 'A' - 10 + digit);
-		}
-	}
-
-	void WriteConfig(const psg_config_t& config)
-	{
-		const char* channels_P = s_stereo + 3 * uint8_t(config.stereo);
-		for (uint8_t i = 0; i < 3; ++i) Driver::Write(pgm_read_byte(channels_P + i));
-
-		// the clock is 7 digits, from 1000000 to 2000000 Hz
-		char digits[7];
-		uint32_t value = uint32_t(config.clock);
-		for (uint8_t i = 7; i-- > 0; value /= 10) digits[i] = char('0' + value % 10);
-		for (uint8_t i = 0; i < 7; ++i) Driver::Write(digits[i]);
-	}
-
-	void WriteChipName(PSG::ChipId chipid)
-	{
-		const char* name_P = PSTR("Unknown");
-		switch (chipid)
-		{
-		case PSG::ChipId::AY8910:  name_P = PSTR("AY8910" ); break;
-		case PSG::ChipId::AY8930:  name_P = PSTR("AY8930" ); break;
-		case PSG::ChipId::YM2149:  name_P = PSTR("YM2149" ); break;
-		case PSG::ChipId::VARIANT: name_P = PSTR("VARIANT"); break;
-		case PSG::ChipId::NONE:    name_P = PSTR("NONE"   ); break;
-		}
-		WriteText(name_P);
-	}
-
-	void WriteLineEnd()
-	{
-		Driver::Write('\r');
-		Driver::Write('\n');
-	}
 
 	void Parser::Start()
 	{
@@ -313,41 +263,5 @@ namespace UART
 		m_state = State::Marker;
 		m_player = false;
 		Driver::SetFlowControl(false);
-	}
-
-	// Timer1 counts in one second
-	static constexpr uint16_t TIMER_RATE = uint16_t(uint32_t(F_CPU) / 1024);
-
-	void FrameTimer::Start(uint8_t rate, uint8_t delay)
-	{
-		m_rate = rate;
-		m_period = TIMER_RATE / rate;
-		m_rest = uint8_t(TIMER_RATE % rate);
-		m_sum = 0;
-		m_tick = TCNT1;
-		while (delay--) Next();
-	}
-
-	bool FrameTimer::IsDue() const
-	{
-		return int16_t(TCNT1 - m_tick) >= 0;
-	}
-
-	void FrameTimer::Next()
-	{
-		// the fractions sum up to one more count now and then
-		m_tick += m_period;
-		if (m_sum >= m_rate - m_rest)
-		{
-			m_sum -= (m_rate - m_rest);
-			m_tick++;
-		}
-		else m_sum += m_rest;
-	}
-
-	void FrameTimer::Restart()
-	{
-		m_tick = TCNT1;
-		Next();
 	}
 }

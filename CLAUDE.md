@@ -94,23 +94,27 @@ Layered, each layer only uses the one below:
   turns on XON/XOFF: the ISR sends XOFF at 120 bytes, `Read` sends XON at 60. Measured with Tera
   Term in 64-byte chunks: up to 2 chunks (~120 bytes) still come after XOFF; without chunks the
   CH340 driver sends ~2 KB after it.
-- `uart/protocol/uart_protocol`: `UART::Parser` turns the received bytes into events in the main
+- `uart/protocol/` is the protocol of the streamer, in components: `psg_config.h`
+  (`psg_config_t`, the stereo and the clock), `uart_text` (the text output), `uart_parser`
+  (`UART::Parser`), `frame_timer` (`UART::FrameTimer` of the player), `uart_protocol.h`
+  (`UART::Protocol<PSGModel>`). `UART::Parser` turns the received bytes into events in the main
   loop. `0xFF` is a frame (the previous frame is committed, so the chips follow the host frame
   timer, one frame late) and selects chip 0, `0xFE` selects chip 1, then `addr, data` pairs go to
   `SetRegister`. A bad address or a driver error skips to the next `0xFF`. A printable char where
-  an address is expected starts a text command, `\r`/`\n` ends it (16 chars max, `0xFF` aborts
-  it). The protocol knows only the config (see below); other texts go to the text handler that
-  the streamer passes to `Start`. Timer1 runs free at F_CPU/1024 (no ISR): when no frame comes
-  for 100 ms the chips are muted (`Mute`: Advanced keeps the state, the next frame restores it).
+  an address is expected starts a text, `\r`/`\n` ends it (16 chars max, `0xFF` aborts it). The
+  protocol knows only the config command (see below); other texts are the terminal commands, they
+  go to the text handler that the streamer passes to `Start`. Timer1 runs free at F_CPU/1024 (no
+  ISR): when no frame comes for 100 ms the chips are muted (`Mute`: Advanced keeps the state, the
+  next frame restores it).
   `UART::Protocol<PSGModel>` sends the events to `TurboSound<Basic>` or `TurboSound<Advanced>`;
   the model differences are specializations of its private members (`is_advanced`, `commit`,
   `set_stereo`, `get_stereo`), the models have no stubs for the protocol.
   It also gives the streamer `SetConfig` (a `psg_config_t`, the stereo and the clock; resets the
-  chips, no reply), `GetConfig` (the config the chips use, from the model),
-  `SendInfo`, and text output helpers (`WriteText`, `WriteHexU32`, `WriteConfig`,
-  `WriteChipName`, `WriteLineEnd`).
-- The player (in `uart_protocol`): the text `PSG` with `0x1A` (the signature of a PSG file) starts
-  it, so a terminal can play a PSG file of psg-tools without a host. Tera Term: Flow control
+  chips, no reply), `GetConfig` (the config the chips use, from the model) and `SendInfo` (the
+  info, 3 lines: at the start and as the reply to the config command); `uart_text` has the text
+  output helpers (`WriteText`, `WriteHexU32`, `WriteConfig`, `WriteChipName`, `WriteLineEnd`).
+- The player, a part of the protocol: the text `PSG` with `0x1A` (the signature of a PSG file)
+  starts it, so a terminal can play a PSG file of psg-tools without a host. Tera Term: Flow control
   Xon/Xoff, Send file Binary, Delay type "per sendsize", Send size 64, Delay time 2 ms. The
   format: a header of 16 bytes (frame rate in byte 5 from version 10) or of 4 bytes, `0xFF` a
   frame, `0xFE N` N * 4 frames (N = 0: none), `0xFD` the end, `R V` a register (`0x00-0x0F` chip
@@ -127,11 +131,12 @@ Layered, each layer only uses the one below:
   (median frame 5-9 bytes), far below the 5.7 KB/s of the line.
 - `firmware.ino` is the streamer: it picks the PSG model with `using PSGModel = PSG::Advanced;` (or
   `PSG::Basic`), two firmwares to study the hardware and the host processing. Its text handler
-  has the terminal commands, not a part of the protocol: `info` (the config reply without a
-  change), `chip` (a line `E6D5F1AE - AY8910`, the `ChipId` hash and the type, for each chip),
+  has the terminal commands, not a part of the protocol: `info` (the info, as at the start),
+  `chip` (a line `E6D5F1AE - AY8910`, the `ChipId` hash and the type, for each chip),
   `save` (the config in use to EEPROM, for Basic the real clock and ABC, with a magic byte and a
   checksum; replies the saved config, e.g. `ABC1750000`). At the start a valid saved config is
-  applied, for hosts that do not send one; a host config overrides it until the next start.
+  applied, for hosts that do not send one; a host config overrides it until the next start. At
+  the end of `setup` the streamer sends its info: the host resets the MCU when it opens the port.
 
 Keep the code free of Arduino runtime classes (`Serial`, `delay`, ...) where the old code avoided
 them; use registers directly. Store constant tables in `PROGMEM`.
@@ -144,23 +149,28 @@ psg-tools lives next to this repo at `D:\projects\github\psg-tools` (C++17, Wind
 The host side of the serial protocol is
 `psg-tools/psg-tools/psg_audio/sources/player/streamer/Streamer.cpp`. The firmware must match it,
 and a protocol change must be made on both sides:
-- The host opens the port at **57600 8N1**, DTR and RTS disabled. With RTS enabled by the driver,
-  opening the port resets the MCU: the firmware is ready after the bootloader and `Init`.
+- The open (`DeviceOpen`): the host opens the port at **57600 8N1**, DTR and RTS off, then resets
+  the MCU with an RTS edge (RTS on for 20 ms: RTS# resets the MCU through a capacitor). After the
+  bootloader and `Init` the streamer sends its info, 3 lines (`\r\n`): its type
+  (`Advanced`/`Basic`), the chips `AY8910+NONE` (chip 0 + chip 1: `NONE`, `VARIANT`, `AY8910`,
+  `AY8930`, `YM2149`, `Unknown`) and the config it uses (`ABC1773400`, the saved one or the
+  default). The host waits for it up to 3 s. A streamer that sends nothing (AYPlayer, AVR-AY and
+  other simple streamers) gets the defaults: one Compatible chip, ABC, 1.7734 MHz, and no config
+  command. The host does not use `info`, `chip`, `save`: they are for a terminal only.
 - The config: before each track (`DeviceInit`) the host sends `ABC1773400\n`, the stereo and the
-  clock of the destination chip. The streamer replies with 4 lines (`\r\n`): its type
-  (`Advanced`/`Basic`), the stereo and the clock it uses (`ACB1773400`), the type of chip 0 and of
-  chip 1 (`NONE`, `VARIANT`, `AY8910`, `AY8930`, `YM2149`, `Unknown`). The streamer resets
-  the chips first (a known state for the new stream). Advanced takes both and processes the
-  stream; Basic only sets the nearest clock divider and replies its real clock and `ABC`. The host
-  picks the stereo: for a stream with AY8930 expanded mode only ABC or ACB, as psg-tools does
-  (other layouts move channel A envelope writes to bank B, and each R13 write restarts it). After
-  open the host sends the config again every 250 ms for up to 3 s (the MCU may still start); a streamer that does not reply is not asked again. Its last info, if it sent one
-  (also unasked, e.g. once after the start), is kept; without any, the host uses 1.7734 MHz, ABC
-  and one chip (AYPlayer, AVR-AY and other simple streamers).
+  clock of the destination chip. The config starts a new stream: the streamer resets the chips (a
+  host can send only the changed registers, the last stream leaves nothing) and replies its info,
+  the same 3 lines, with the config it takes (`ACB1773400`). A host takes the info after the open
+  or from this reply; psg-tools takes it from the reply, as it sets the destination chip in
+  `DeviceInit`. Advanced takes both and processes the stream; Basic only
+  sets the nearest clock divider and replies its real clock and `ABC`. The host picks the stereo:
+  for a stream with AY8930 expanded mode only ABC or ACB, as psg-tools does (other layouts move
+  channel A envelope writes to bank B, and each R13 write restarts it).
 - The host sets its destination chip from the reply: the clock (its own `ChipClockRateConvert`
-  then converts to it), the models (the second chip only for two-chip tracks, not when it is
-  `NONE`). When the reply stereo is the one sent, the host does not reorder the channels
-  (`Output::DeviceRemapsChannels`), else it does it itself.
+  then converts to it), the models (the second chip only for a stream of two chips
+  and when the streamer has it, so the UI shows only chip 0 for a one-chip track). When the reply
+  stereo is the one sent, the host does not reorder the channels (`Output::DeviceRemapsChannels`),
+  else it does it itself.
 - Each frame (paced by the host at the song's frame rate, usually 50 Hz) is sent as one packet:
   for each chip a marker `0xFF` (chip 0) or `0xFE` (chip 1, TurboSound), followed by `addr, data`
   pairs of the changed registers only.

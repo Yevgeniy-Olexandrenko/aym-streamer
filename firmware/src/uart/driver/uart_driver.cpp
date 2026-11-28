@@ -9,13 +9,29 @@ namespace UART
 		// double speed mode (U2X0): baud = F_CPU / 8 / (UBRR0 + 1),
 		// at 16 MHz UBRR0 = 34 gives 57143 baud (-0.8%), the normal
 		// mode gives 58824 baud (+2.1%); UBRR0 = 7 gives 250000 baud
-		static constexpr uint16_t UBRR    = uint16_t((uint32_t(F_CPU) + 4 * BAUD) / (8 * BAUD) - 1);
+		static constexpr uint16_t UBRR = uint16_t((uint32_t(F_CPU) + 4 * BAUD) / (8 * BAUD) - 1);
+
+#if CFG_HIGH_SPEED
 		static constexpr uint16_t UBRR_HS = uint16_t((uint32_t(F_CPU) + 4 * BAUD_HS) / (8 * BAUD_HS) - 1);
+
+		// the receiver of the host works up to an error of about 2%
+		static constexpr uint32_t REAL_HS = uint32_t(F_CPU) / 8 / (UBRR_HS + 1);
+		static_assert(UBRR_HS > 0 && UBRR_HS < 4096, "CFG_HIGH_SPEED is out of range");
+		static_assert(REAL_HS * 50 >= BAUD_HS * 49 && REAL_HS * 50 <= BAUD_HS * 51,
+			"CFG_HIGH_SPEED has an error above 2% at this F_CPU");
+#endif
 
 		// 256 bytes: the one-byte indexes wrap by themselves, one cell
 		// stays empty to tell a full buffer from an empty one
 		static volatile uint8_t s_buffer[256];
 
+		// one byte values are read and written by one instruction,
+		// so the ISR and the main loop share them without cli
+		static volatile uint8_t s_head;   // written by the ISR only
+		static volatile uint8_t s_tail;   // written by Read only
+		static volatile uint8_t s_errors; // written by the ISR only
+
+#if CFG_PSG_PLAYER
 		// XON/XOFF levels, measured with Tera Term (64 byte chunks):
 		// up to 2 chunks still come after XOFF, 256 - 2 * 64 - 8 = 120
 		static constexpr uint8_t XON  = 0x11;
@@ -23,13 +39,9 @@ namespace UART
 		static constexpr uint8_t LEVEL_XOFF = 120;
 		static constexpr uint8_t LEVEL_XON  = 60;
 
-		// one byte values are read and written by one instruction,
-		// so the ISR and the main loop share them without cli
-		static volatile uint8_t s_head;   // written by the ISR only
-		static volatile uint8_t s_tail;   // written by Read only
-		static volatile uint8_t s_errors; // written by the ISR only
-		static volatile bool    s_flow;   // XON/XOFF is on
-		static volatile bool    s_paused; // XOFF is sent, XON is not
+		static volatile bool s_flow;   // XON/XOFF is on
+		static volatile bool s_paused; // XOFF is sent, XON is not
+#endif
 
 		void Open()
 		{
@@ -47,6 +59,7 @@ namespace UART
 			data = s_buffer[tail];
 			s_tail = ++tail;
 
+#if CFG_PSG_PLAYER
 			// the ISR sends no XOFF while s_paused is set,
 			// so the XON and the XOFF writes do not mix
 			if (s_paused && uint8_t(s_head - tail) <= LEVEL_XON)
@@ -54,6 +67,7 @@ namespace UART
 				Write(XON);
 				s_paused = false;
 			}
+#endif
 			return true;
 		}
 
@@ -84,6 +98,7 @@ namespace UART
 			}
 		}
 
+#if CFG_PSG_PLAYER
 		void SetFlowControl(bool on)
 		{
 			// the ISR checks s_flow first: clear it before the XON
@@ -94,7 +109,9 @@ namespace UART
 				s_paused = false;
 			}
 		}
+#endif
 
+#if CFG_HIGH_SPEED
 		void SetHighSpeed()
 		{
 			// TXC0 is set when the last byte is out of the shift register:
@@ -102,6 +119,7 @@ namespace UART
 			while (!(UCSR0A & (1 << TXC0)));
 			UBRR0 = UBRR_HS;
 		}
+#endif
 	}
 }
 
@@ -128,11 +146,13 @@ ISR(USART_RX_vect)
 		s_buffer[head] = data;
 		s_head = ++head;
 
+#if CFG_PSG_PLAYER
 		// XOFF at once: the bytes in flight still come after it
 		if (s_flow && !s_paused && ++level >= LEVEL_XOFF)
 		{
 			s_paused = true;
 			Write(XOFF);
 		}
+#endif
 	}
 }

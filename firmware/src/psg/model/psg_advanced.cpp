@@ -1,6 +1,7 @@
 
 #include "psg_advanced.h"
 #include "../driver/psg_driver.h"
+#include "../../../firmware.h"
 #include <avr/pgmspace.h>
 #include <string.h>
 
@@ -375,6 +376,8 @@ namespace PSG
 
 	void Advanced::process_channels_remapping()
 	{
+#if CFG_OUTPUT != OUT_MONO
+		// a mono output mixes all channels: no remap
 		const Stereo stereo = GetStereo();
 		if (stereo != Stereo::ABC)
 		{
@@ -415,6 +418,7 @@ namespace PSG
 			case Stereo::CBA: swap_channels(0, 2); break; // A <-> C
 			}
 		}
+#endif
 	}
 
 	void Advanced::process_compatible_mode_fix()

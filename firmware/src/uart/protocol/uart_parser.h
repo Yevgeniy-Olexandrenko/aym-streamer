@@ -1,6 +1,7 @@
 #pragma once
 
 #include "psg_config.h"
+#include "../../../firmware.h"
 
 namespace UART
 {
@@ -10,10 +11,11 @@ namespace UART
 	// and 0xFE are markers only where an address is expected.
 	//
 	// A printable char where an address is expected starts a text,
-	// '\r' or '\n' ends it. The config command 'ABC1773400' sets the
-	// stereo and the clock. The speed command 'HS250000' asks for the
-	// high speed of the streamer. Other texts are the terminal commands
-	// of the streamer, they are not a part of the protocol.
+	// '\r' or '\n' ends it. The config command 'SABC1773400' or
+	// 'MONO1773400' sets the output and the clock. The speed command
+	// 'HS250000' asks for the high speed of the streamer. Other texts
+	// are the terminal commands of the streamer, they are not a part
+	// of the protocol.
 	//
 	// The text 'PSG' with 0x1A starts the player: a PSG file of psg-tools
 	// (a header of 16 or 4 bytes, then 0xFF a frame, 0xFE N N * 4 frames,
@@ -51,15 +53,19 @@ namespace UART
 		uint8_t     GetAddr()   const { return m_addr; }
 		uint8_t     GetData()   const { return m_data; }
 		const char* GetText()   const { return m_text; }
+#if CFG_PSG_PLAYER
 		uint8_t     GetChip()   const { return m_chip; }
 		uint8_t     GetFrameRate() const { return m_rate; }
 		uint16_t    GetFrames() const { return m_frames; }
+#endif
 
-		// the stereo and the clock of the config command
+		// the output and the clock of the config command
 		const psg_config_t& GetConfig() const { return m_config; }
 
+#if CFG_HIGH_SPEED
 		// go to the high speed after the reply to the speed command
 		void SetHighSpeed();
+#endif
 
 	private:
 		Event parse_byte(uint8_t data);
@@ -67,10 +73,14 @@ namespace UART
 		Event parse_text_byte(uint8_t data);
 		Event parse_text();
 		bool  parse_config();
+#if CFG_HIGH_SPEED
 		bool  parse_speed();
+#endif
+#if CFG_PSG_PLAYER
 		Event parse_play(uint8_t data);
 		Event start_play();
 		void  leave_play();
+#endif
 
 		static bool is_printable(uint8_t data) { return (data >= 0x20 && data < 0x7F); }
 
@@ -99,8 +109,9 @@ namespace UART
 		uint16_t    m_frame_time{ 0 };  // Timer1 count at the last frame
 		uint8_t     m_length{ 0 };      // 0xFF when the text is too long
 		char        m_text[TEXT_SIZE + 1];
-		psg_config_t m_config{ PSG::Stereo::ABC, PSG::Clock::F_DEF };
+		psg_config_t m_config{ Output::ABC, PSG::Clock::F_DEF };
 
+#if CFG_PSG_PLAYER
 		// the player
 		bool        m_player{ false };  // the player is on
 		uint8_t     m_chip{ 0 };        // chip of the register
@@ -109,5 +120,6 @@ namespace UART
 		bool        m_waiting{ false }; // no byte at the last Next
 		bool        m_muted{ false };   // PlayMute is sent for this wait
 		uint16_t    m_wait_time{ 0 };   // Timer1 count when the wait began
+#endif
 	};
 }

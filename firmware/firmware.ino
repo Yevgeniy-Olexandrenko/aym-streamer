@@ -1,10 +1,15 @@
 #include <avr/eeprom.h>
 #include <avr/pgmspace.h>
+#include "firmware.h"
 #include "src/psg/model/psg_turbosound.h"
 #include "src/uart/protocol/uart_protocol.h"
 
-// the PSG model of the streamer: PSG::Basic or PSG::Advanced
+// the PSG model of the streamer, CFG_ADVANCED in firmware.h
+#if CFG_ADVANCED
 using PSGModel = PSG::Advanced;
+#else
+using PSGModel = PSG::Basic;
+#endif
 
 PSG::TurboSound<PSGModel> m_psg;
 UART::Protocol<PSGModel>  m_protocol;
@@ -26,17 +31,19 @@ static uint8_t config_check(const config_t& config)
 
 static void load_config()
 {
+	// the saved config, else stereo ABC (or mono) and CFG_DEF_CLOCK
 	config_t config;
 	eeprom_read_block(&config, &s_config, sizeof(config));
-	if (config.magic == CONFIG_MAGIC && config.check == config_check(config))
+	if (config.magic != CONFIG_MAGIC || config.check != config_check(config))
 	{
-		m_protocol.SetConfig(m_psg, config.psg);
+		config.psg = UART::psg_config_t{ UART::Output::ABC, PSG::Clock(CFG_DEF_CLOCK) };
 	}
+	m_protocol.SetConfig(m_psg, config.psg);
 }
 
 static void save_config()
 {
-	// the config the streamer uses: for Basic the real clock and ABC
+	// the config the streamer uses: for Basic the real clock and the wiring
 	config_t config;
 	config.magic = CONFIG_MAGIC;
 	config.psg = m_protocol.GetConfig(m_psg);
@@ -69,7 +76,7 @@ static void send_chips()
 // The text commands for a terminal, they are not a part of the protocol:
 // 'info' - the info of the streamer, as it is sent when the port opens,
 // 'chip' - the ChipId hash and the type of each chip,
-// 'save' - save the config in use for the next starts, reply 'ABC1773400'.
+// 'save' - save the config in use for the next starts, reply 'SABC1773400'.
 static void handle_text(const char* text)
 {
 	if (!strcmp_P(text, PSTR("info")))

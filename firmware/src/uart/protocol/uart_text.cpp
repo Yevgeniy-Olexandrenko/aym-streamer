@@ -3,12 +3,14 @@
 
 namespace UART
 {
-	// the channels of each PSG::Stereo value, 3 chars each
+	// the channels of each stereo Output value, 3 chars each
 	static const char s_stereo[] PROGMEM = "ABCACBBACBCACABCBA";
 
+#if CFG_HIGH_SPEED
 	#define TEXT(value) #value
 	#define TEXT_OF(value) TEXT(value)
-	const char HIGH_SPEED_P[] PROGMEM = "HS" TEXT_OF(UART_BAUD_HS);
+	const char HIGH_SPEED_P[] PROGMEM = "HS" TEXT_OF(CFG_HIGH_SPEED);
+#endif
 
 	void WriteText(const char* text_P)
 	{
@@ -26,8 +28,14 @@ namespace UART
 
 	void WriteConfig(const psg_config_t& config)
 	{
-		const char* channels_P = s_stereo + 3 * uint8_t(config.stereo);
-		for (uint8_t i = 0; i < 3; ++i) Driver::Write(pgm_read_byte(channels_P + i));
+		// 'MONO', or 'S' and the channels from the left to the right
+		if (config.output == Output::MONO) WriteText(PSTR("MONO"));
+		else
+		{
+			const char* channels_P = s_stereo + 3 * uint8_t(config.output);
+			Driver::Write('S');
+			for (uint8_t i = 0; i < 3; ++i) Driver::Write(pgm_read_byte(channels_P + i));
+		}
 
 		// the clock is 7 digits, from 1000000 to 2000000 Hz
 		char digits[7];
@@ -36,14 +44,17 @@ namespace UART
 		for (uint8_t i = 0; i < 7; ++i) Driver::Write(digits[i]);
 	}
 
+#if CFG_HIGH_SPEED
 	void WriteHighSpeed()
 	{
 		WriteText(HIGH_SPEED_P);
 	}
+#endif
 
 	void WriteChipName(PSG::ChipId chipid)
 	{
-		const char* name_P = PSTR("Unknown");
+		// a chip that the tests do not know: it is there, its type is not
+		const char* name_P = PSTR("UNKNOWN");
 		switch (chipid)
 		{
 		case PSG::ChipId::AY8910:  name_P = PSTR("AY8910" ); break;

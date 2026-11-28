@@ -10,7 +10,7 @@ them to the chip, and the analog output of the chip goes to a stereo jack.
 - The circuit is an Arduino Nano with a PSG socket and an audio stage. The firmware is an Arduino
   sketch, and it also runs on a usual Arduino Nano with a PSG on a breadboard.
 - The serial protocol is open and simple: a streamer or a host can implement only the frames,
-  or the full protocol with the chip info, the stereo and clock config, TurboSound, a high speed
+  or the full protocol with the chip info, the output and clock config, TurboSound, a high speed
   and a PSG file player.
 - [PSG-Tools](https://github.com/Yevgeniy-Olexandrenko/psg-tools) plays all popular chiptune
   formats on the streamer.
@@ -42,6 +42,7 @@ them to the chip, and the analog output of the chip goes to a stereo jack.
   - [Features](#features)
   - [Saved config](#saved-config)
   - [Terminal commands](#terminal-commands)
+  - [Build options](#build-options)
   - [Build and flash](#build-and-flash)
 - [Software](#software)
   - [PSG-Tools](#psg-tools)
@@ -114,7 +115,9 @@ table (from [psg_wiring.h](firmware/src/psg/driver/psg_wiring.h)):
 | GND | 1 | 6 | GND |
 
 The analog outputs A (pin 4 / 5), B (pin 3 / 4) and C (pin 38 / 1) go to the audio jack through a
-resistor mixer, as in the [schematic](hardware/v1.2/AYM-Streamer-v1.2_Schematic.pdf).
+resistor mixer, as in the [schematic](hardware/v1.2/AYM-Streamer-v1.2_Schematic.pdf). Set the
+wiring of the outputs in the [build options](#build-options): stereo ABC, stereo ACB, or mono when
+all three outputs go to one.
 
 > [!NOTE]
 > The Arduino Nano resets on DTR, not on RTS. A host that resets the streamer with RTS can miss
@@ -172,18 +175,19 @@ A streamer is one of two types. It tells its type in the [info](#info).
 
 - The chip clock comes from the hardware of the streamer. Often there is a small choice (a
   divider of a crystal), or no choice at all.
-- The channel layout is fixed by the circuit of the streamer, usually ABC (channel A left, B in
-  the middle, C right).
+- The output is fixed by the circuit of the streamer: a stereo layout, usually ABC (channel A
+  left, B in the middle, C right), or mono (all channels mixed to one output).
 - The host does all the processing of the track: it converts the periods to the clock of the
-  streamer and reorders the channels to the fixed layout.
+  streamer and reorders the channels for the fixed layout.
 
 **Advanced** is Basic plus processing of the data before it goes to the chip:
 
 - **Clock conversion.** The host asks for the clock of the track. The streamer converts the tone,
   noise and envelope periods from this clock to a clock that its hardware can make. The track
   plays as on a chip with the clock of the track.
-- **Channel remap.** The streamer reorders the channels for (almost) any layout: ABC, ACB, BAC,
-  BCA, CAB, CBA.
+- **Channel remap.** On a stereo output the streamer reorders the channels for (almost) any
+  layout: ABC, ACB, BAC, BCA, CAB, CBA. It knows how its outputs are wired, so the layout the
+  host asks for is the layout the listener hears.
 - **Full AY8930 support.** The streamer knows the AY8930 expanded mode (two register banks,
   three envelopes, duty cycle, noise masks) and processes it correctly.
 - **AY8930 pure envelope fix.** The AY8930 mixer differs from the AY8910: a channel with the tone
@@ -197,12 +201,12 @@ What the host does for each type:
 | Item | Basic | Advanced |
 |---|---|---|
 | Clock | uses the real clock from the config reply, converts the periods itself | asks for the clock of the track, the streamer converts the periods |
-| Stereo | uses the stereo from the config reply (ABC), reorders the channels itself | asks for the stereo it wants, the streamer reorders the channels |
+| Output | uses the output from the config reply (the wiring), reorders the channels itself | asks for the layout it wants, the streamer reorders the channels |
 | Registers | sends them as for a real chip | the same |
 
 The host does not need two code paths: it sends the config and follows the reply (see
 [Config command](#config-command)). A Basic streamer simply replies its real clock and its
-fixed layout.
+fixed output.
 
 ### Minimal compatible exchange
 
@@ -287,7 +291,7 @@ config command. The info is one burst of lines: read until no byte comes for 50 
 Advanced
 HS250000
 AY8910+VARIANT
-ABC1773400
+SABC1773400
 ```
 
 | Line | Form | Example | Meaning |
@@ -295,7 +299,7 @@ ABC1773400
 | Type | `Advanced` or `Basic` | `Advanced` | the streamer type, see [Basic and Advanced streamers](#basic-and-advanced-streamers) |
 | High speed | `HS` + baud | `HS250000` | the streamer can go to this speed |
 | Chips | `NAME` or `NAME+NAME` | `AY8910+VARIANT` | chip 0, and chip 1 on a TurboSound streamer |
-| Config | 3 channels + 7 digits | `ABC1773400` | the stereo and the chip clock (Hz) that the streamer uses |
+| Config | `S` + 3 channels + 7 digits, or `MONO` + 7 digits | `SABC1773400` | the output and the chip clock (Hz) that the streamer uses |
 
 **Rules**
 
@@ -313,8 +317,8 @@ ABC1773400
 | `AY8930` | Microchip AY8930 (has the expanded mode) |
 | `YM2149` | Yamaha YM2149F |
 | `VARIANT` | a compatible clone: WF19054, JFC95101, KC89C72 and others |
-| `NONE` | no chip in the socket |
-| `Unknown` | a chip that the streamer does not know, used as a compatible AY |
+| `UNKNOWN` | a chip is in the socket, but the streamer does not know its type. Use it as a compatible chip |
+| `NONE` | no chip in the socket. Without chip 0 the host does not play |
 
 ### Defaults
 
@@ -325,7 +329,7 @@ does not have:
 |---|---|
 | Type | Basic |
 | Chips | one AY/YM compatible chip |
-| Config | `ABC1773400`: stereo ABC, 1773400 Hz |
+| Config | `SABC1773400`: stereo ABC, 1773400 Hz |
 | High speed | none |
 
 > [!CAUTION]
@@ -334,19 +338,22 @@ does not have:
 ### Config command
 
 ```
-ABC1773400\n
+SABC1773400\n
+MONO1773400\n
 ```
 
 | Part | Value |
 |---|---|
-| 3 letters | the order of the channels A, B, C from the left to the right: `ABC`, `ACB`, `BAC`, `BCA`, `CAB`, `CBA` |
+| `S` + 3 letters | stereo: the order of the channels A, B, C from the left to the right, `ABC`, `ACB`, `BAC`, `BCA`, `CAB` or `CBA` |
+| `MONO` | mono: all channels in one output |
 | 7 digits | the chip clock of the track in Hz |
 
 When the streamer gets the config, it:
 
 1. **Resets the chips.** All registers become 0, and the chips are silent.
 2. **Takes the config**, or the nearest config it can use. A Basic streamer keeps its real clock
-   and its fixed layout.
+   and its output. A stereo streamer plays `MONO` as a stereo layout, a mono streamer plays any
+   layout as `MONO`: the wiring of the outputs does not change.
 3. **Replies its [info](#info)** with the config it uses, within 250 ms.
 
 The config starts a new stream. After it, the host can send only the registers that change, and
@@ -356,11 +363,17 @@ The host reads the reply and sets its output from it:
 
 | The reply has | The host does |
 |---|---|
-| the config line with the stereo it sent | sends the channels in the order of the track: the streamer reorders them |
-| the config line with another stereo | reorders the channels itself, to the stereo of the reply |
-| the config line with a clock | converts the periods of the track to the clock of the reply |
+| `MONO` | sends the channels as they are: the order has no effect on a mono output |
+| the stereo layout it asked for | sends the channels in the order of the track: the streamer reorders them |
+| another stereo layout | reorders the channels itself: the channel of the streamer at each position carries the channel of the track for that position |
+| a clock | converts the periods of the track to the clock of the reply |
 | no config line | uses its last known config (from the info at the start, or the default) |
-| the chips line | uses chip 1 only if the track has two chips and the line has chip 1, not `NONE` |
+| chip 0 `NONE` | does not play: the streamer has no chip |
+| chip 1 | uses chip 1 only if the track has two chips and the line has chip 1, not `NONE` |
+
+For example, the host asks for `SABC1773400`, and a Basic streamer with the outputs wired as ACB
+replies `SACB1777777`. The streamer plays its channel C in the middle and its channel B on the
+right, so the host swaps channels B and C of the track and converts the periods to 1777777 Hz.
 
 ### Frames
 
@@ -470,6 +483,8 @@ The write order in a frame:
 > the config before the track and does not know that the track uses the expanded mode. Only the
 > host knows the track, so the host must apply the limit.
 
+On a mono output nobody reorders the channels, so the limit does not apply to `MONO`.
+
 ### High speed (optional)
 
 A streamer can offer one speed above 57600 baud in its info, for example `HS250000`. The high
@@ -535,23 +550,24 @@ implements the whole [protocol](#protocol).
 
 | Feature | AYM Streamer firmware |
 |---|---|
-| Type | Basic or Advanced: one line in [firmware.ino](firmware/firmware.ino) selects it |
-| High speed | `HS250000` (250000 baud is exact at 16 MHz) |
-| Chips | detected at the start: `AY8910`, `AY8930`, `YM2149`, `VARIANT`, `NONE`, `Unknown` |
+| Type | Basic or Advanced, a [build option](#build-options) |
+| High speed | `HS250000` (250000 baud is exact at 16 MHz), a build option |
+| Chips | detected at the start: `AY8910`, `AY8930`, `YM2149`, `VARIANT`, `UNKNOWN`, `NONE` |
 | TurboSound | detected at the start: a TurboSound adapter gives two names in the chips line |
 | Clock | Basic: the nearest divider of 16 MHz (1773400 Hz gives 16 MHz / 9 = 1777777 Hz). Advanced: any clock from 1 to 2 MHz |
-| Stereo | Basic: ABC. Advanced: any layout |
+| Output | the wiring is a build option: stereo ABC, stereo ACB or mono. Basic replies the wiring. Advanced plays any layout on a stereo output |
 | Frames | Basic writes each register at once. Advanced writes the frame on the next `FF`, only the changed registers |
 | Stop | no frame for 100 ms mutes the chips. Advanced keeps the state, Basic loses it |
 | Registers 14, 15 | Basic writes them, Advanced ignores them |
-| PSG player | a 256-byte buffer: XOFF at 120 bytes, XON at 60. The sender must stop within about 130 bytes after XOFF. The first frame plays 3 frames after the header |
+| PSG player | a build option. A 256-byte buffer: XOFF at 120 bytes, XON at 60. The sender must stop within about 130 bytes after XOFF. The first frame plays 3 frames after the header |
 
 ### Saved config
 
 The `save` [terminal command](#terminal-commands) keeps the config in use in EEPROM. At each start
-the firmware applies it. This is for hosts that send no config command: set the stereo and the
-clock once from a terminal, and such a host plays with them. The config command of a host
-overrides the saved config until the next start.
+the firmware applies it, or stereo ABC and the default clock (`CFG_DEF_CLOCK`) when no config is
+saved. This is for hosts that send no config command: set the output and the clock once from a
+terminal, and such a host plays with them. The config command of a host overrides the saved
+config until the next start.
 
 ### Terminal commands
 
@@ -562,19 +578,37 @@ not use them.
 |---|---|
 | `info` | the [info](#info) |
 | `chip` | `E6D5F1AE - AY8910`: the detection hash and the name of each chip |
-| `save` | saves the config in use to EEPROM and replies it, e.g. `ACB1773400` |
-| `ACB1773400` | the [config command](#config-command): sets the stereo and the clock, replies the info |
+| `save` | saves the config in use to EEPROM and replies it, e.g. `SACB1773400` |
+| `SACB1773400` | the [config command](#config-command): sets the output and the clock, replies the info |
+
+### Build options
+
+The options are in [firmware.h](firmware/firmware.h). The compiler can also get each of them as a
+define (`-D`), then the value in the file is not used.
+
+| Option | Default | Values |
+|---|---|---|
+| `CFG_ADVANCED` | `1` | `1` Advanced, `0` Basic |
+| `CFG_OUTPUT` | `OUT_ABC` | the wiring of the chip outputs: `OUT_ABC`, `OUT_ACB` or `OUT_MONO` |
+| `CFG_DEF_CLOCK` | `1773400` | the chip clock in Hz at the start, when no config is saved |
+| `CFG_HIGH_SPEED` | `250000` | the high speed in baud, `0` for none. The build fails when the UART can not make the speed with an error below 2 % |
+| `CFG_PSG_PLAYER` | `1` | `1` the [PSG player](#psg-player-optional) is on, `0` off |
+
+The options that are off take no flash and no RAM:
+
+| Build | Flash, bytes | RAM, bytes |
+|---|---|---|
+| Advanced, all options on | 8910 | 470 |
+| Advanced, `OUT_MONO` | 8258 | 470 |
+| Advanced, no high speed, no PSG player | 7746 | 445 |
+| Basic, all options on | 5582 | 340 |
+| Basic, no high speed, no PSG player | 4266 | 315 |
 
 ### Build and flash
 
 The sketch uses no Arduino libraries. Arduino IDE 1.8.19 (AVR core 1.8.3) is tested.
 
-1. Select the type in [firmware.ino](firmware/firmware.ino):
-
-   ```cpp
-   using PSGModel = PSG::Advanced; // or PSG::Basic
-   ```
-
+1. Set the [build options](#build-options) in [firmware.h](firmware/firmware.h).
 2. Open `firmware/firmware.ino` in the Arduino IDE. Select the board that matches the bootloader
    of the MCU (Arduino Nano or Arduino Uno: the firmware is the same) and the COM port of the
    streamer.
@@ -617,8 +651,9 @@ the streamer:
 psg-tools-x64.exe -p 3 music\
 ```
 
-The stereo comes from the `--chip-output` option, for example `--chip-output Stereo ACB`. For a
-track with the AY8930 expanded mode it asks only for ABC or ACB, as the protocol requires.
+The output comes from the track or from the `--chip-output` option, for example
+`--chip-output Stereo ACB`. For a mono track it asks for `MONO`. For a track with the AY8930
+expanded mode it asks only for ABC or ACB, as the protocol requires.
 
 PSG-Tools also converts tracks to PSG files for the [PSG player](#psg-player-optional):
 

@@ -4,7 +4,13 @@
 
 namespace UART
 {
-	// the config of the chips: the stereo and the clock,
-	// as text 'ABC1773400'
-	struct psg_config_t { PSG::Stereo stereo; PSG::Clock clock; };
+	// The output of the config: a stereo layout (the values of PSG::Stereo)
+	// or mono. As text 'SABC1773400' or 'MONO1773400'.
+	enum class Output : uint8_t
+	{
+		ABC, ACB, BAC, BCA, CAB, CBA, MONO
+	};
+
+	// the config of the chips: the output and the clock
+	struct psg_config_t { Output output; PSG::Clock clock; };
 }

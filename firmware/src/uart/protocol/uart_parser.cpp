@@ -32,15 +32,21 @@ namespace UART
 			if (errors != m_errors)
 			{
 				m_errors = errors;
-				if (!m_player) m_state = State::Marker;
+#if CFG_PSG_PLAYER
+				if (!m_player)
+#endif
+				m_state = State::Marker;
 			}
 
+#if CFG_PSG_PLAYER
 			m_waiting = false;
 			m_muted = false;
+#endif
 			Event event = parse_byte(data);
 			if (event != Event::None) return event;
 		}
 
+#if CFG_PSG_PLAYER
 		if (m_player)
 		{
 			// the player waits for a byte: no byte for 100 ms
@@ -58,6 +64,7 @@ namespace UART
 			}
 			return Event::None;
 		}
+#endif
 
 		if (m_playing && uint16_t(TCNT1 - m_frame_time) >= FRAME_TIMEOUT)
 		{
@@ -71,7 +78,9 @@ namespace UART
 	Parser::Event Parser::parse_byte(uint8_t data)
 	{
 		if (m_state == State::Text) return parse_text_byte(data);
+#if CFG_PSG_PLAYER
 		if (m_state >= State::Header) return parse_play(data);
+#endif
 
 		if (m_state == State::Data)
 		{
@@ -116,15 +125,21 @@ namespace UART
 	Parser::Event Parser::parse_text_byte(uint8_t data)
 	{
 		// the stream or the player goes on after the text
+#if CFG_PSG_PLAYER
 		const State next = (m_player ? State::PlayAddr : State::Marker);
+#else
+		const State next = State::Marker;
+#endif
 		if (data == '\r' || data == '\n')
 		{
 			m_state = next;
 			Event event = parse_text();
 
+#if CFG_PSG_PLAYER
 			// the config in the player comes from a host:
 			// back to the stream of the host
 			if (event == Event::Config && m_player) leave_play();
+#endif
 			return event;
 		}
 		if (is_printable(data))
@@ -134,6 +149,7 @@ namespace UART
 			else m_length = 0xFF;
 			return Event::None;
 		}
+#if CFG_PSG_PLAYER
 		if (data == 0x1A && m_length == 3 &&
 			m_text[0] == 'P' && m_text[1] == 'S' && m_text[2] == 'G')
 		{
@@ -142,6 +158,7 @@ namespace UART
 			m_length = 4;
 			return Event::None;
 		}
+#endif
 
 		// another byte ends the text, parse it again
 		m_state = next;
@@ -153,7 +170,9 @@ namespace UART
 		// 0xFF: the text was too long
 		if (m_length > TEXT_SIZE) return Event::None;
 		if (parse_config()) return Event::Config;
+#if CFG_HIGH_SPEED
 		if (parse_speed()) return Event::Speed;
+#endif
 
 		m_text[m_length] = '\0';
 		return Event::Text;
@@ -161,28 +180,37 @@ namespace UART
 
 	bool Parser::parse_config()
 	{
-		// 'ABC1773400': the order of the channels, the clock in Hz
-		if (m_length != 10) return false;
-
-		uint8_t a = m_text[0] - 'A';
-		uint8_t b = m_text[1] - 'A';
-		uint8_t c = m_text[2] - 'A';
-		if (a > 2 || b > 2 || c > 2 || a == b || a == c || b == c) return false;
+		// 'SABC1773400': stereo, the order of the channels from the left
+		// to the right, or 'MONO1773400'; then the clock in Hz
+		if (m_length != 11) return false;
 
 		uint32_t clock = 0;
-		for (uint8_t i = 3; i < 10; ++i)
+		for (uint8_t i = 4; i < 11; ++i)
 		{
 			uint8_t digit = m_text[i] - '0';
 			if (digit > 9) return false;
 			clock = clock * 10 + digit;
 		}
 
-		// ABC, ACB, BAC, BCA, CAB, CBA: two values for each first channel
-		m_config.stereo = PSG::Stereo(2 * a + (b > c));
+		Output output = Output::MONO;
+		if (m_text[0] == 'S')
+		{
+			uint8_t a = m_text[1] - 'A';
+			uint8_t b = m_text[2] - 'A';
+			uint8_t c = m_text[3] - 'A';
+			if (a > 2 || b > 2 || c > 2 || a == b || a == c || b == c) return false;
+
+			// ABC, ACB, BAC, BCA, CAB, CBA: two values for each first channel
+			output = Output(2 * a + (b > c));
+		}
+		else if (m_text[0] != 'M' || m_text[1] != 'O' || m_text[2] != 'N' || m_text[3] != 'O') return false;
+
+		m_config.output = output;
 		m_config.clock = PSG::Clock(clock);
 		return true;
 	}
 
+#if CFG_HIGH_SPEED
 	bool Parser::parse_speed()
 	{
 		// 'HS250000', the high speed of the streamer only: another
@@ -195,7 +223,9 @@ namespace UART
 	{
 		Driver::SetHighSpeed();
 	}
+#endif
 
+#if CFG_PSG_PLAYER
 	Parser::Event Parser::parse_play(uint8_t data)
 	{
 		switch (m_state)
@@ -279,4 +309,5 @@ namespace UART
 		m_player = false;
 		Driver::SetFlowControl(false);
 	}
+#endif
 }

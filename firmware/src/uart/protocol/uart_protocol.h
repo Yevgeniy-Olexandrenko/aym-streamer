@@ -4,6 +4,12 @@
 #include "uart_text.h"
 #include "frame_timer.h"
 #include "../../psg/model/psg_turbosound.h"
+#include "../../../firmware.h"
+
+static_assert(OUT_ABC == uint8_t(UART::Output::ABC) && OUT_ACB == uint8_t(UART::Output::ACB) &&
+	OUT_MONO == uint8_t(UART::Output::MONO), "OUT_* must be the values of UART::Output");
+static_assert(CFG_OUTPUT == OUT_ABC || CFG_OUTPUT == OUT_ACB || CFG_OUTPUT == OUT_MONO,
+	"CFG_OUTPUT must be OUT_ABC, OUT_ACB or OUT_MONO");
 
 namespace UART
 {
@@ -26,8 +32,11 @@ namespace UART
 		// handle the received bytes and the frame timeout
 		void Process(psg_t& psg)
 		{
+#if CFG_PSG_PLAYER
 			if (m_play) play(psg);
-			else stream(psg);
+			else
+#endif
+			stream(psg);
 		}
 
 		// Apply a config as the config command does, without a reply.
@@ -37,27 +46,29 @@ namespace UART
 		{
 			psg.Reset();
 			psg.SetClock(config.clock);
-			set_stereo(psg, config.stereo);
+			set_output(psg, config.output);
 		}
 
-		// The config the chips use: Advanced clamps the
-		// clock to 1-2 MHz, Basic plays ABC on the real clock.
+		// The config the chips use: Advanced clamps the clock to 1-2 MHz,
+		// Basic plays on the real clock with the outputs as wired.
 		static psg_config_t GetConfig(psg_t& psg)
 		{
-			return psg_config_t{ get_stereo(psg), psg.GetClock() };
+			return psg_config_t{ get_output(psg), psg.GetClock() };
 		}
 
 		// The info of the streamer, sent when the port opens (the MCU
 		// starts) and as the reply to the config command, 4 lines: the
-		// type, the high speed 'HS250000', the chips (chip 0 + chip 1 on
-		// a TurboSound board, chip 0 only on a single chip board), the
-		// config in use 'ABC1773400'.
+		// type, the high speed 'HS250000' (when CFG_HIGH_SPEED is on), the
+		// chips (chip 0 + chip 1 on a TurboSound board, chip 0 only on a
+		// single chip board), the config in use 'SABC1773400'.
 		static void SendInfo(psg_t& psg)
 		{
 			WriteText(is_advanced() ? PSTR("Advanced") : PSTR("Basic"));
 			WriteLineEnd();
+#if CFG_HIGH_SPEED
 			WriteHighSpeed();
 			WriteLineEnd();
+#endif
 
 			// TurboSound 'AY8910+VARIANT', a single chip 'AY8930'
 			const uint8_t chips = (psg.GetBoard() == PSG::Board::TurboSound ? 2 : 1);
@@ -107,9 +118,11 @@ namespace UART
 					SendInfo(psg);
 					break;
 
+#if CFG_HIGH_SPEED
 				case Event::Speed:
 					set_speed();
 					break;
+#endif
 
 				case Event::Text:
 					if (m_handler) m_handler(m_parser.GetText());
@@ -121,9 +134,11 @@ namespace UART
 					psg.Mute();
 					break;
 
+#if CFG_PSG_PLAYER
 				case Event::Play:
 					start_play(psg);
 					return;
+#endif
 
 				default:
 					break;
@@ -131,6 +146,7 @@ namespace UART
 			}
 		}
 
+#if CFG_PSG_PLAYER
 		// The player: the registers of a frame go to the model at once,
 		// the frame is committed on its tick. When its bytes are late,
 		// the tick waits for them. The next frame is parsed after the
@@ -206,15 +222,6 @@ namespace UART
 			else m_late = true;
 		}
 
-		// The speed command: the streamer replies the same line at the
-		// old speed and goes to the high speed, the host follows it.
-		void set_speed()
-		{
-			WriteHighSpeed();
-			WriteLineEnd();
-			m_parser.SetHighSpeed();
-		}
-
 		void start_play(psg_t& psg)
 		{
 			// a known state for the file, the config stays;
@@ -226,17 +233,30 @@ namespace UART
 			m_hold = 0;
 			m_timer.Start(m_parser.GetFrameRate(), 3);
 		}
+#endif
+
+#if CFG_HIGH_SPEED
+		// The speed command: the streamer replies the same line at the
+		// old speed and goes to the high speed, the host follows it.
+		void set_speed()
+		{
+			WriteHighSpeed();
+			WriteLineEnd();
+			m_parser.SetHighSpeed();
+		}
+#endif
 
 		// the model differences, specialized below
 		static bool is_advanced();
-		static void set_stereo(psg_t& psg, PSG::Stereo stereo);
-		static PSG::Stereo get_stereo(psg_t& psg);
+		static void set_output(psg_t& psg, Output output);
+		static Output get_output(psg_t& psg);
 		static void commit(psg_t& psg);
 
 	private:
 		Parser m_parser;
 		TextHandler m_handler{ nullptr };
 
+#if CFG_PSG_PLAYER
 		// the player
 		FrameTimer m_timer;
 		bool     m_play{ false };  // the player is on
@@ -244,18 +264,41 @@ namespace UART
 		bool     m_late{ false };  // the tick waits for the frame
 		uint16_t m_hold{ 0 };      // empty frames before the next frame
 		uint16_t m_next{ 1 };      // frames from this frame to the next
+#endif
 	};
 
 	// Basic does not process the stream: it writes each register at once,
-	// and the channels go to the outputs as wired, so the stereo is ABC.
+	// and the channels go to the outputs as wired (CFG_OUTPUT).
 	template<> inline bool Protocol<PSG::Basic>::is_advanced() { return false; }
-	template<> inline void Protocol<PSG::Basic>::set_stereo(psg_t&, PSG::Stereo) {}
-	template<> inline PSG::Stereo Protocol<PSG::Basic>::get_stereo(psg_t&) { return PSG::Stereo::ABC; }
+	template<> inline void Protocol<PSG::Basic>::set_output(psg_t&, Output) {}
+	template<> inline Output Protocol<PSG::Basic>::get_output(psg_t&) { return Output(CFG_OUTPUT); }
 	template<> inline void Protocol<PSG::Basic>::commit(psg_t&) {}
 
-	// Advanced writes a frame on commit and remaps the channels.
+	// Advanced writes a frame on commit and remaps the channels for the
+	// stereo outputs. The layout of the host is from the left to the
+	// right; the chip channels go to the outputs as wired. With ACB
+	// wiring chip channels B and C swap places: in the order of
+	// PSG::Stereo values XOR 1 swaps the last two letters, and the same
+	// XOR maps back. A mono output plays the channels as they come.
 	template<> inline bool Protocol<PSG::Advanced>::is_advanced() { return true; }
-	template<> inline void Protocol<PSG::Advanced>::set_stereo(psg_t& psg, PSG::Stereo stereo) { psg.SetStereo(stereo); }
-	template<> inline PSG::Stereo Protocol<PSG::Advanced>::get_stereo(psg_t& psg) { return psg.GetStereo(); }
+	template<> inline void Protocol<PSG::Advanced>::set_output(psg_t& psg, Output output)
+	{
+#if CFG_OUTPUT != OUT_MONO
+		// a stereo output plays mono as ABC
+		if (output == Output::MONO) output = Output::ABC;
+		psg.SetStereo(PSG::Stereo(uint8_t(output) ^ CFG_OUTPUT));
+#else
+		(void)psg; (void)output;
+#endif
+	}
+	template<> inline Output Protocol<PSG::Advanced>::get_output(psg_t& psg)
+	{
+#if CFG_OUTPUT != OUT_MONO
+		return Output(uint8_t(psg.GetStereo()) ^ CFG_OUTPUT);
+#else
+		(void)psg;
+		return Output::MONO;
+#endif
+	}
 	template<> inline void Protocol<PSG::Advanced>::commit(psg_t& psg) { psg.Update(); }
 }

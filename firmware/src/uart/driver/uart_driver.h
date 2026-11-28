@@ -1,9 +1,7 @@
 #pragma once
 
 #include <stdint.h>
-
-// the high speed, a number for the text 'HS250000' of the protocol
-#define UART_BAUD_HS 250000
+#include "../../../firmware.h"
 
 namespace UART
 {
@@ -12,10 +10,9 @@ namespace UART
 	// for the transmitter, it is used only for short replies.
 	namespace Driver
 	{
-		// the speed after the start and the high speed: 16 MHz / 8
-		// divides 250000 without an error, 115200 has an error of 2%
+		// the speed after the start, and the high speed (CFG_HIGH_SPEED)
 		constexpr uint32_t BAUD    = 57600;
-		constexpr uint32_t BAUD_HS = UART_BAUD_HS;
+		constexpr uint32_t BAUD_HS = CFG_HIGH_SPEED;
 
 		// start the receiver and the transmitter at BAUD 8N1
 		void Open();
@@ -30,13 +27,17 @@ namespace UART
 		// send one byte, wait while the transmit buffer is full
 		void Write(uint8_t data);
 
+#if CFG_PSG_PLAYER
 		// XON/XOFF for a sender that is faster than the main loop:
 		// the RX ISR sends XOFF when the buffer is nearly full, Read
 		// sends XON when it drains
 		void SetFlowControl(bool on);
+#endif
 
+#if CFG_HIGH_SPEED
 		// go to BAUD_HS after the last byte of Write is sent,
 		// call it after a Write only (it waits for that byte)
 		void SetHighSpeed();
+#endif
 	}
 }

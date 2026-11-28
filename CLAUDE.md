@@ -17,14 +17,13 @@ AYM Streamer is a USB device that plays a real AY-3-8910 / AY-3-8912 / YM2149F /
 and the chip's analog output goes to a stereo jack. The PC side is **psg-tools** (see below).
 
 - `firmware/`: the current firmware (Arduino sketch, ATmega328P). This is where work happens.
-- `firmware_old/`: earlier attempts, reference only; do not build or change them.
-  - `firmware-v1.0`: plain UART receive (register, data) into a ring buffer, no frames.
-  - `firmware-v2.1`: 57600 baud, a 5 ms Timer1 ISR drains the buffer, `0xFF` marks a frame and
-    calls `Update()`, text commands and a chip info banner. The current `firmware/` grew out of it.
-  - `firmware-pio`: a PlatformIO sketch of a `PowerSG` library.
 - `hardware/v1.2/`: the current board (schematic PDF, BOM, Gerbers). `v1.1` is the previous one.
-- `datasheet/`: MCU, CH340N, NE5532 and all supported PSG datasheets (`datasheet/sound/`).
-- `software/`: old prebuilt Windows tools (AYPlayer, an old PSGTools build), reference only.
+  `hardware/drivers.zip`: CH340 drivers.
+- `datasheet/`: MCU, CH340N, NE5532, LEDs (`datasheet/leds/`) and all supported PSG datasheets
+  (`datasheet/sound/`).
+- `software/`: zipped Windows programs for the users of the streamer: `AYPlayer-13.7.zip`,
+  `teraterm-5.7.1-x64.zip`. `PSGTools-1.0.zip` is an old build that does not know the current
+  protocol: do not link it in the README.
 
 ## Hardware (v1.2)
 
@@ -202,5 +201,5 @@ diagrams; no empty table cells; no semicolons in sentences, use separate sentenc
   psg-tools' `ChipEncoder` (R13 first on a mode change, else last, after returning to bank A). Every
   R13 write restarts envelope A on the chip.
 - On close the host writes an empty (silent) frame.
-- AYPlayer (`software/AYPlayer_v137`) sends only the frames (`0xFF` and pairs of registers 0-13),
+- AYPlayer (`software/AYPlayer-13.7.zip`) sends only the frames (`0xFF` and pairs of registers 0-13),
   no text: the firmware must keep working without the config.

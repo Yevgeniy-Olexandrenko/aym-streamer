@@ -628,15 +628,16 @@ psg-tools-x64.exe track.pt3 -o track.psg
 
 ### AYPlayer
 
-AYPlayer (from version 6.0) sends only frames: `FF` and registers 0-13 at 57600 8N1, without
-text. Choose the COM port of the streamer as its output. To play with another stereo or clock,
+AYPlayer 13.7 is in [software/AYPlayer-13.7.zip](software/AYPlayer-13.7.zip). AYPlayer (from
+version 6.0) sends only frames: `FF` and registers 0-13 at 57600 8N1, without text. Choose the COM port of the streamer as its output. To play with another stereo or clock,
 first set the config from a terminal and save it (see [Saved config](#saved-config)).
 
 ### Terminal (Tera Term)
 
 A terminal gives the [terminal commands](#terminal-commands) and the
 [PSG player](#psg-player-optional). Close the host before you connect the terminal: only one
-program can open the port.
+program can open the port. Tera Term 5.7.1 is in
+[software/teraterm-5.7.1-x64.zip](software/teraterm-5.7.1-x64.zip).
 
 | Setting | Value |
 |---|---|

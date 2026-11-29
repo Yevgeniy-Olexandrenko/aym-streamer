@@ -123,7 +123,7 @@ Layered, each layer only uses the one below:
   It also gives the streamer `SetConfig` (a `psg_config_t`, the output and the clock; resets the
   chips, no reply), `GetConfig` (the config the chips use, from the model) and `SendInfo` (the
   info, 4 lines: at the start and as the reply to the config command); `uart_text` has the text
-  output helpers (`WriteText`, `WriteHexU32`, `WriteConfig`, `WriteHighSpeed`, `WriteChipName`,
+  output helpers (`WriteText`, `WriteHexU32`, `WriteConfig`, `WriteHighSpeed`, `WriteChipId`,
   `WriteLineEnd`).
 - The player, a part of the protocol: the text `PSG` with `0x1A` (the signature of a PSG file)
   starts it, so a terminal can play a PSG file of psg-tools without a host. Tera Term: Flow control

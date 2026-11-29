@@ -6,9 +6,16 @@
 #include "../../psg/model/psg_turbosound.h"
 #include "../../../firmware.h"
 
-static_assert(OUT_ABC == uint8_t(UART::Output::ABC) && OUT_ACB == uint8_t(UART::Output::ACB) &&
-	OUT_MONO == uint8_t(UART::Output::MONO), "OUT_* must be the values of UART::Output");
-static_assert(CFG_OUTPUT == OUT_ABC || CFG_OUTPUT == OUT_ACB || CFG_OUTPUT == OUT_MONO,
+static_assert(
+	OUT_ABC  == uint8_t(UART::Output::ABC) &&
+	OUT_ACB  == uint8_t(UART::Output::ACB) &&
+	OUT_MONO == uint8_t(UART::Output::MONO),
+	"OUT_* must be the values of UART::Output");
+
+static_assert(
+	CFG_OUTPUT == OUT_ABC ||
+	CFG_OUTPUT == OUT_ACB ||
+	CFG_OUTPUT == OUT_MONO,
 	"CFG_OUTPUT must be OUT_ABC, OUT_ACB or OUT_MONO");
 
 namespace UART
@@ -20,11 +27,12 @@ namespace UART
 	class Protocol
 	{
 	public:
-#if CFG_TURBOSOUND
+		#if CFG_TURBOSOUND
 		using psg_t = PSG::TurboSound<PSGModel>;
-#else
+		#else
 		using psg_t = PSGModel;
-#endif
+		#endif
+
 		using TextHandler = void (*)(const char* text);
 
 		// the handler gets the text commands that are not the config
@@ -37,13 +45,9 @@ namespace UART
 		// handle the received bytes and the frame timeout
 		void Process(psg_t& psg)
 		{
-#if CFG_PSG_PLAYER
-			if (m_play)
-			{
-				play(psg);
-				return;
-			}
-#endif
+			#if CFG_PSG_PLAYER
+			if (m_play) { play(psg); return; }
+			#endif
 			stream(psg);
 		}
 
@@ -67,27 +71,25 @@ namespace UART
 		// the chips of the board: 2 on a TurboSound board, else 1
 		static uint8_t GetChips(psg_t& psg)
 		{
-#if CFG_TURBOSOUND
+			#if CFG_TURBOSOUND
 			return (psg.GetBoard() == PSG::Board::TurboSound ? 2 : 1);
-#else
-			(void)psg;
+			#else
 			return 1;
-#endif
+			#endif
 		}
 
 		// the type of a chip, the selected chip is kept
 		static PSG::ChipId GetChipId(psg_t& psg, uint8_t chip)
 		{
-#if CFG_TURBOSOUND
+			#if CFG_TURBOSOUND
 			const uint8_t selected = psg.GetSelected();
 			psg.Select(chip);
 			const PSG::ChipId chipid = psg.GetChipId();
 			psg.Select(selected);
 			return chipid;
-#else
-			(void)chip;
+			#else
 			return psg.GetChipId();
-#endif
+			#endif
 		}
 
 		// The info of the streamer, sent when the port opens (the MCU
@@ -99,17 +101,17 @@ namespace UART
 		{
 			WriteText(is_advanced() ? PSTR("Advanced") : PSTR("Basic"));
 			WriteLineEnd();
-#if CFG_HIGH_SPEED
+			#if CFG_HIGH_SPEED
 			WriteHighSpeed();
 			WriteLineEnd();
-#endif
+			#endif
 
 			// TurboSound 'AY8910+VARIANT', a single chip 'AY8930'
 			const uint8_t chips = GetChips(psg);
 			for (uint8_t chip = 0; chip < chips; ++chip)
 			{
 				if (chip) WriteText(PSTR("+"));
-				WriteChipName(GetChipId(psg, chip));
+				WriteChipId(GetChipId(psg, chip));
 			}
 			WriteLineEnd();
 
@@ -130,8 +132,6 @@ namespace UART
 					return;
 
 				case Event::Frame:
-					// a new frame starts at the time of the host frame
-					// timer: write the previous frame to the chips
 					commit(psg);
 					select(psg, 0);
 					break;
@@ -149,27 +149,26 @@ namespace UART
 					SendInfo(psg);
 					break;
 
-#if CFG_HIGH_SPEED
-				case Event::Speed:
-					set_speed();
+				#if CFG_HIGH_SPEED
+				case Event::HighSpeed:
+					set_high_speed();
 					break;
-#endif
+				#endif
 
 				case Event::Text:
-					if (m_handler) m_handler(m_parser.GetText());
+					if (m_handler)
+						m_handler(m_parser.GetText());
 					break;
 
 				case Event::Timeout:
-					// the host stopped: mute the chips. Advanced keeps the
-					// state, the next frame of the host restores it
 					psg.Mute();
 					break;
 
-#if CFG_PSG_PLAYER
+				#if CFG_PSG_PLAYER
 				case Event::Play:
-					start_play(psg);
+					start_psg_play(psg);
 					return;
-#endif
+				#endif
 
 				default:
 					break;
@@ -177,7 +176,7 @@ namespace UART
 			}
 		}
 
-#if CFG_PSG_PLAYER
+		#if CFG_PSG_PLAYER
 		// The player: the registers of a frame go to the model at once,
 		// the frame is committed on its tick. When its bytes are late,
 		// the tick waits for them. The next frame is parsed after the
@@ -202,21 +201,20 @@ namespace UART
 					break;
 
 				case Event::PlayMute:
-					// a pause or the end: Advanced keeps the
-					// state, the next frame of the file restores it
 					psg.Mute();
 					break;
 
 				case Event::Play:
 					// the next file
-					start_play(psg);
+					start_psg_play(psg);
 					break;
 
 				case Event::Text:
-					if (m_handler) m_handler(m_parser.GetText());
+					if (m_handler) 
+						m_handler(m_parser.GetText());
 					break;
 
-				case Event::Speed:
+				case Event::HighSpeed:
 					// ignored: the speed command is for a host, and a host
 					// starts in the stream after the MCU reset
 					break;
@@ -253,7 +251,7 @@ namespace UART
 			else m_late = true;
 		}
 
-		void start_play(psg_t& psg)
+		void start_psg_play(psg_t& psg)
 		{
 			// a known state for the file, the config stays;
 			// 3 frames of time let the sender fill the buffer
@@ -269,7 +267,7 @@ namespace UART
 #if CFG_HIGH_SPEED
 		// The speed command: the streamer replies the same line at the
 		// old speed and goes to the high speed, the host follows it.
-		void set_speed()
+		void set_high_speed()
 		{
 			WriteHighSpeed();
 			WriteLineEnd();

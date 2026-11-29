@@ -65,7 +65,7 @@ static void send_chips()
 		const PSG::ChipId chipid = Protocol::GetChipId(m_psg, chip);
 		UART::WriteHexU32(uint32_t(chipid));
 		UART::WriteText(PSTR(" - "));
-		UART::WriteChipName(chipid);
+		UART::WriteChipId(chipid);
 		UART::WriteLineEnd();
 	}
 }

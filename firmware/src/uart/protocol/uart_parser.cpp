@@ -171,7 +171,7 @@ namespace UART
 		if (m_length > TEXT_SIZE) return Event::None;
 		if (parse_config()) return Event::Config;
 #if CFG_HIGH_SPEED
-		if (parse_speed()) return Event::Speed;
+		if (parse_speed()) return Event::HighSpeed;
 #endif
 
 		m_text[m_length] = '\0';

@@ -3,6 +3,10 @@
 #include <stdint.h>
 #include "../../../firmware.h"
 
+// interrupts
+#define disable_interrupts() uint8_t sreg = SREG; cli();
+#define restore_interrupts() SREG = sreg;
+
 namespace UART
 {
 	// USART0: the RX interrupt puts the bytes into a ring buffer, the main
@@ -17,6 +21,15 @@ namespace UART
 		// start the receiver and the transmitter at BAUD 8N1
 		void Open();
 
+		#if CFG_HIGH_SPEED
+		// go to BAUD_HS after the last byte of Write is sent,
+		// call it after a Write only (it waits for that byte)
+		void SetHighSpeed();
+		#endif
+
+		// send one byte, wait while the transmit buffer is full
+		void Write(uint8_t data);
+
 		// take the next received byte, false when the buffer is empty
 		bool Read(uint8_t &data);
 
@@ -24,20 +37,11 @@ namespace UART
 		// it wraps after 255: compare it with the last value
 		uint8_t GetErrors();
 
-		// send one byte, wait while the transmit buffer is full
-		void Write(uint8_t data);
-
-#if CFG_PSG_PLAYER
+		#if CFG_PSG_PLAYER
 		// XON/XOFF for a sender that is faster than the main loop:
 		// the RX ISR sends XOFF when the buffer is nearly full, Read
 		// sends XON when it drains
 		void SetFlowControl(bool on);
-#endif
-
-#if CFG_HIGH_SPEED
-		// go to BAUD_HS after the last byte of Write is sent,
-		// call it after a Write only (it waits for that byte)
-		void SetHighSpeed();
-#endif
+		#endif
 	}
 }

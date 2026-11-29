@@ -31,17 +31,17 @@ namespace UART
 	public:
 		enum class Event : uint8_t
 		{
-			None,     // no more received bytes
-			Frame,    // 0xFF: a new frame, chip 0
-			Chip1,    // 0xFE: chip 1
-			Register, // a register: GetAddr, GetData, player: GetChip
-			Config,   // the config command: GetConfig
-			Speed,    // the speed command with the high speed of the streamer
-			Text,     // other text command: GetText
-			Timeout,  // no frame for 100 ms
-			Play,     // the player starts a file: GetFrameRate
-			PlayFrame,// the player frame ends, the next is GetFrames later
-			PlayMute  // the player has no data: a pause or the end
+			None,      // no more received bytes
+			Frame,     // 0xFF: a new frame, chip 0
+			Chip1,     // 0xFE: chip 1
+			Register,  // a register: GetAddr, GetData, player: GetChip
+			Config,    // the config command: GetConfig
+			HighSpeed, // the speed command with the high speed of the streamer
+			Text,      // other text command: GetText
+			Timeout,   // no frame for 100 ms
+			Play,      // the player starts a file: GetFrameRate
+			PlayFrame, // the player frame ends, the next is GetFrames later
+			PlayMute   // the player has no data: a pause or the end
 		};
 
 		// open the UART and start the frame timer

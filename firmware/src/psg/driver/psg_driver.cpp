@@ -97,8 +97,8 @@ namespace PSG
 
 		void Select(uint8_t chip)
 		{
-			if (s_chip != chip)       // latch 0xFF or 0xFE only
-				Address(0xFF - chip); // when the selection changes
+			// latch 0xFF or 0xFE only when the selection changes
+			if (s_chip != chip) Address(0xFF - chip);
 		}
 
 		// 'Reset PSG' sequence
@@ -128,8 +128,8 @@ namespace PSG
 			wait_for_delay(tAH);
 			release_data_bus();
 
-			if (addr >= 0xF8)         // each latch of 0xF8-0xFF
-				s_chip = (~addr & 1); // selects a TurboSound chip
+			// each latch of 0xF8-0xFF selects a TurboSound chip
+			if (addr >= 0xF8) s_chip = (~addr & 1);
 		}
 
 		// 'Write to PSG' sequence
